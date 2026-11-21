@@ -21,7 +21,7 @@ except ImportError:  # pragma: no cover - supports direct local script execution
     from redact import redact
 
 
-TESTED_CLUSTERX_VERSION = "2026.8.19"
+TESTED_CLUSTERX_VERSION = "2026.10.19"
 MINIMUM_PYTHON = (3, 10)
 REQUIRED_KEYS = {
     "default",
@@ -111,12 +111,15 @@ def main() -> int:
             checks["clusterx"]["version"] = version_lines  # type: ignore[index]
             version_text = version_lines[0] if version_lines else ""
             checks["clusterx"]["tested_version"] = TESTED_CLUSTERX_VERSION  # type: ignore[index]
+            version_matches = bool(re.search(
+                rf"(?<![\d.]){re.escape(TESTED_CLUSTERX_VERSION)}(?![\d.])", version_text,
+            ))
             checks["clusterx"]["compatibility"] = (  # type: ignore[index]
                 "tested"
-                if TESTED_CLUSTERX_VERSION in version_text
-                else "unverified; inspect live help"
+                if version_matches
+                else f"upgrade required; expected {TESTED_CLUSTERX_VERSION}"
             )
-            if version.returncode != 0:
+            if version.returncode != 0 or not version_matches:
                 result["ok"] = False
     elif not binary:
         result["ok"] = False

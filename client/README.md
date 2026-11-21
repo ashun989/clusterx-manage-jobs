@@ -17,6 +17,11 @@ python3 -m pip install clusterx-monitor-cli
 The Clusterx CLI remains an external prerequisite and is not installed by this
 package.
 
+The tested Clusterx baseline is `2026.10.19`; `clusterx-preflight` rejects a
+different version. Mount permissions use `--mount-access-mode` / `--access-mode`
+and per-mount `access_mode`; an explicit per-mount value wins over global
+defaults. The wrapper preserves those arguments and does not rewrite mounts.
+
 ## Monitor CLI
 
 Set the shared service URL with `--endpoint` or `CLUSTERX_MONITOR_URL`:

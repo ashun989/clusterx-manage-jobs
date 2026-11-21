@@ -77,8 +77,9 @@ warnings.
    and fill it locally. Never ask the user to paste secrets into chat.
 4. Run `clusterx-exec` with `--version`, `--help`, and the requested
    subcommand's `--help`. Prefer the installed CLI over the reference snapshot
-   and report material differences. Version 2026.8.19 is tested; treat other
-   versions as unverified rather than unsupported.
+   and report material differences. This Skill requires the tested Clusterx
+   version 2026.10.19. Resolve a preflight version mismatch before job operations;
+   do not emulate the new mount options on older versions.
 5. Require a shared `tmpdir` mounted at the same path on the development
    machine and job.
 
@@ -104,17 +105,34 @@ warnings.
    `zero_gpu_max_cpu_per_node` and `zero_gpu_max_memory_gib_per_node`. Never
    multiply per-node limits by `--num-nodes`. If local fallback is used because
    Monitor policy could not be read, report that source to the user.
-4. Validate mounts. Accept the simple `TYPE:ID:PATH[:SUBDIR]` form or a JSON
-   object. Keep JSON quoted as one shell argument.
+4. Validate mounts. Accept `TYPE:ID:PATH[:SUBDIR][:ACCESS_MODE]` or a JSON
+   object with an optional `access_mode`. Keep JSON quoted as one shell argument;
+   append a trailing comma inside that argument to avoid the tested CLI's JSON
+   coercion bug (see the CLI reference).
+   Use `::ro` when no subdirectory is needed. A per-mount mode overrides the
+   global `--mount-access-mode` / `--access-mode`, which overrides the config
+   `ssp.mount_access_mode`; unspecified AFS and PV_OCEANSTOR mounts default to
+   read-write. Preserve configured permissions unless the user requests a
+   change. Read the mount examples in the CLI reference for aliases and pitfalls.
+   The service rejects mixed read-only/read-write mounts of the same file volume
+   even at different paths; use distinct volumes when different modes are needed.
    When a smoke manifest declares `target_source: clusterx_config`, resolve
    the selected protected config, derive generic runtime targets from every
    `PV_AFS` and `PV_AOSS` `mount_path`, and never ask the user to supply those
    paths. Do not display the generated target arguments. Require at least one
-   configured mount of each type requested by the manifest.
+   configured mount of each type requested by the manifest. Resolve each target's
+   effective access mode and pass repeated `--target-access ALIAS=ro|rw` to the
+   storage smoke. A read-only target needs the deterministic `payload.bin` fixture
+   prepared from the development machine at
+   `<mount>/.clusterx-smoke/<run-id>/<alias>/payload.bin`; its checks read that
+   fixture and require a fresh write to be denied. Clean its fixture from the
+   development machine after the job. Never change a read-only mount to writable
+   just to run the test. An unspecified non-file volume is not proof of either
+   permission: report the tested expectation and inspect runtime evidence.
 5. Invoke a runner by absolute path, such as
    `bash /absolute/path/to/runner.sh`, and pass runtime settings through
    repeated `-e KEY=VALUE` options. Never use `bash -c`, `bash -lc`, or the
-   corresponding command-string mode of another shell: Clusterx 2026.8.19
+   corresponding command-string mode of another shell: Clusterx 2026.10.19
    joins command arguments without preserving shell quoting, and the wrapper
    rejects these unsafe forms before submission.
 6. Build the `clusterx run` command without executing it.
