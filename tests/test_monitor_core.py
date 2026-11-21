@@ -1433,7 +1433,7 @@ class PlannerTests(unittest.TestCase):
         policy = PolicyConfig.model_validate(payload)
         evaluated = apply_policy(snapshot(
             [node("owned", 8, 4, 10), node("other", 0)],
-            [workload("xujing-job", "xujing", "trainingJob", [placement("owned", 8, 4, 10)])],
+            [workload("foreign-fixture-job", "unassigned-test-user", "trainingJob", [placement("owned", 8, 4, 10)])],
         ), policy)
         request = {
             "snapshot_id": "s1",
@@ -1449,7 +1449,7 @@ class PlannerTests(unittest.TestCase):
             },
         }
         result = solve_plan(evaluated, request)
-        self.assertEqual(result["plans"][0]["workloads"], ["xujing-job"])
+        self.assertEqual(result["plans"][0]["workloads"], ["foreign-fixture-job"])
         self.assertEqual(result["candidate_selection"]["groups"], [])
         self.assertEqual(result["candidate_selection"]["node_owner_groups"], ["example-team"])
 
