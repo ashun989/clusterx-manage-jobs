@@ -39,6 +39,9 @@ FEISHU_EPHEMERAL_MEDIA_URL = re.compile(
     r"space/api/box/stream/download/authcode/\?code=[^\s\"'<>)]*",
     re.IGNORECASE,
 )
+WHEEL_DOWNLOAD_URL = re.compile(
+    r"(https?://[^\s\"'<>?]+\.whl)\?[^\s\"'<>)]*", re.IGNORECASE,
+)
 
 
 def fail(message: str, code: int = 2) -> int:
@@ -66,6 +69,7 @@ def extract_document(payload: dict) -> tuple[str, object]:
 
 
 def normalize(content: str) -> str:
+    content = WHEEL_DOWNLOAD_URL.sub(r"\1?<download-query>", content)
     content = redact(content).replace("\r\n", "\n").replace("\r", "\n")
     content = FEISHU_EPHEMERAL_MEDIA_URL.sub("<feishu-media-url>", content)
     content = "\n".join(line.rstrip() for line in content.splitlines()).strip()
@@ -127,6 +131,8 @@ def main() -> int:
             lark_cli,
             "docs",
             "+fetch",
+            "--as",
+            "user",
             "--doc",
             source["url"],
             "--doc-format",

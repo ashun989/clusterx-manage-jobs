@@ -74,6 +74,8 @@ def fetch_document(url: str, *, keep_proxy: bool = False) -> dict:
             lark_cli,
             "docs",
             "+fetch",
+            "--as",
+            "user",
             "--doc",
             url,
             "--doc-format",
