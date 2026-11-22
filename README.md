@@ -1,6 +1,6 @@
 # Clusterx Manage Jobs with Monitor
 
-本项目为 PT/SSP 集群提供两部分能力：通过 Codex Skill 安全管理 Clusterx
+本项目为 PT/SSP 集群提供两部分能力：通过 Agent Skill（Codex / Antigravity）安全管理 Clusterx
 训练任务，以及通过 Monitor 只读观察一个配置 queue 的资源、任务和节点状态。
 Monitor 不创建、停止或修改 Clusterx 任务；任务生命周期仍由 Clusterx wrapper
 负责。
@@ -12,7 +12,7 @@ Monitor 不创建、停止或修改 Clusterx 任务；任务生命周期仍由 C
 | Server | Monitor API、采集器、策略和调度模拟 | [server/README.md](server/README.md) |
 | Client | Monitor CLI、Clusterx wrapper、preflight 和脱敏工具 | [client/README.md](client/README.md) |
 | Web | 监控面板和管理员配置界面 | [web/README.md](web/README.md) |
-| Skill | Codex 使用规则、Clusterx 参考和配置指导 | [skills/clusterx-manage-jobs/SKILL.md](skills/clusterx-manage-jobs/SKILL.md) |
+| Skill | Agent（Codex / Antigravity）使用规则、Clusterx 参考和配置指导 | [skills/clusterx-manage-jobs/SKILL.md](skills/clusterx-manage-jobs/SKILL.md) |
 | Deployment | Docker、systemd 和跨组件部署 | [deploy/README.md](deploy/README.md) |
 | Chrome extension | 开发机创建页配置填充 | [chrome-extension/README.md](chrome-extension/README.md) |
 | Smoke projects | 集群资源和存储验证项目 | [smoke-projects/README.md](smoke-projects/README.md) |
@@ -26,7 +26,7 @@ Monitor 不创建、停止或修改 Clusterx 任务；任务生命周期仍由 C
 server/                         Monitor Server Python package
 client/                         Monitor Client Python package
 web/                            React/TypeScript dashboard
-skills/clusterx-manage-jobs/    Codex Skill package
+skills/clusterx-manage-jobs/    Agent Skill package (Codex / Antigravity)
 deploy/                         Docker and systemd templates
 config/                         example and local ignored configuration
 scripts/                        release and maintenance helpers
