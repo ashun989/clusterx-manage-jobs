@@ -6,3 +6,10 @@ interface Window {
     developer?: { name?: string; feishuOpenId?: string; email?: string };
   };
 }
+
+declare const __RECENT_RELEASES__: readonly {
+  version: string;
+  date: string;
+  summary: string;
+  detail: string;
+}[];

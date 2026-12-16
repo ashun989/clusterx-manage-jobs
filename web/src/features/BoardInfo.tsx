@@ -1,32 +1,41 @@
-import { ChevronDown, Mail, MessageCircle } from "lucide-react";
-import { version } from "../../package.json";
+import {
+  ChevronDown,
+  Mail,
+  MessageCircle,
+  CodeXml,
+  ArrowUpRight,
+} from "lucide-react";
+
+const repo = "https://github.com/ashun989/clusterx-manage-jobs";
+const recent = __RECENT_RELEASES__;
 
 export function ReleaseNotes() {
   return (
     <details className="releases">
       <summary>
-        <strong>v{version} 更新</strong>
-        <span>历史分析标明统计起点，资源超限提示显示申请量与上限</span>
+        <strong>v{recent[0].version} 更新</strong>
+        <span>{recent[0].summary}</span>
         <ChevronDown size={16} aria-hidden="true" />
       </summary>
       <div>
-        <h2>v{version} · 2026-12-16</h2>
-        <p>
-          补齐无 GPU
-          遥测的开发机规格检查。任务列表标记资源超限，点开可查看具体数值。队列和分组统计分别显示起点。
-        </p>
-        <h2>v4.0.1 · 2026-12-16</h2>
-        <p>各页面顶部可查看更新记录，页脚可通过飞书或邮件联系开发者。</p>
-        <h2>v4.0.0 · 2026-12-16</h2>
-        <ul>
-          <li>
-            「我的用量」默认列出全部成员，没有任务也能查看所在组的用量与剩余额度。
-          </li>
-          <li>在任务中心点开任务，可查看每张卡的指标、任务事件和日志。</li>
-          <li>
-            历史分析支持按队列、分组和个人查看 GPU 卡时与利用率，并导出 CSV。
-          </li>
-        </ul>
+        <ol aria-label="近期更新">
+          {recent.map((note) => (
+            <li key={note.version}>
+              <span>
+                <b>v{note.version}</b>
+                <time dateTime={note.date}>{note.date}</time>
+              </span>
+              <p>{note.detail}</p>
+            </li>
+          ))}
+        </ol>
+        <a
+          href={repo + "/blob/main/web/CHANGELOG.md"}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          完整更新记录 <ArrowUpRight size={14} aria-hidden="true" />
+        </a>
       </div>
     </details>
   );
@@ -44,10 +53,9 @@ export function DeveloperContact() {
       : undefined;
   const mail =
     email && /^[^\s@?#%]+@[^\s@?#%]+$/.test(email) ? email : undefined;
-  if (!name && !mail) return null;
   return (
     <footer className="developer">
-      <strong>联系开发者</strong>
+      {(name || mail) && <strong>联系开发者</strong>}
       {name &&
         (chat ? (
           <a href={chat} target="_blank" rel="noopener noreferrer">
@@ -63,6 +71,9 @@ export function DeveloperContact() {
           <span>{mail}</span>
         </a>
       )}
+      <a href={repo} target="_blank" rel="noopener noreferrer">
+        <CodeXml size={16} aria-hidden="true" /> GitHub 开源仓库
+      </a>
     </footer>
   );
 }

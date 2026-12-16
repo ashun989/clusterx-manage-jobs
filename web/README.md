@@ -45,8 +45,11 @@ window.__CLUSTERX_MONITOR_CONFIG__.developer = {
 };
 ```
 
-The header uses the Web package version. Update the summary and dated entries
-in `src/features/BoardInfo.tsx` when publishing a new Web release.
+Prepend a release to [CHANGELOG.md](CHANGELOG.md) when publishing the Web package.
+Use a `## x.y.z · YYYY-MM-DD` heading, a short summary, and one paragraph of detail
+separated by blank lines. The build checks the most recent heading against
+`VERSION` and includes only the newest three entries in the dashboard.
+The footer links to the public repository even without a configured contact.
 
 When the Web origin differs from the API origin, configure the Server with the
 same origin using one or more `--allowed-origin` options.

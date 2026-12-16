@@ -15,6 +15,7 @@ import { mock } from "./mock";
 import { type Dashboard, type Report } from "./types";
 import { useState } from "react";
 import { version } from "../package.json";
+import { Attention } from "./features/Attention";
 import { ReleaseNotes, DeveloperContact } from "./features/BoardInfo";
 const d = mock("/dashboard") as Dashboard;
 const me = "researcher-16";
@@ -123,18 +124,25 @@ it("quotes CSV fields and neutralizes formula prefixes", () => {
 
 it("shows highlights before opening the release notes", () => {
   render(<ReleaseNotes />);
-  const line = screen.getByText(/历史分析标明统计起点/);
+  const line = screen.getByText(__RECENT_RELEASES__[0].summary);
   expect(line).toBeVisible();
   expect(line.closest("summary")).toHaveTextContent("v" + version + " 更新");
   const notes = line.closest("details")!;
   expect(notes.open).toBe(false);
   fireEvent.click(line);
   expect(notes.open).toBe(true);
-  expect(screen.getByText(/历史分析支持按队列/)).toBeVisible();
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  expect(screen.getByRole("link", { name: "完整更新记录" })).toHaveAttribute(
+    "href",
+    "https://github.com/ashun989/clusterx-manage-jobs/blob/main/web/CHANGELOG.md",
+  );
 });
 it("uses deployment contacts and omits missing or invalid links", () => {
-  const { container, rerender } = render(<DeveloperContact />);
-  expect(container).toBeEmptyDOMElement();
+  const { rerender } = render(<DeveloperContact />);
+  expect(screen.getByRole("link", { name: "GitHub 开源仓库" })).toHaveAttribute(
+    "href",
+    "https://github.com/ashun989/clusterx-manage-jobs",
+  );
   const developer = {
     name: "示例",
     email: "dev@example.org",
@@ -153,7 +161,7 @@ it("uses deployment contacts and omits missing or invalid links", () => {
     developer.feishuOpenId = "bad&redirect=other";
     developer.email = "dev@example.org?cc=other";
     rerender(<DeveloperContact />);
-    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getAllByRole("link")).toHaveLength(1);
     expect(screen.getByText(/飞书.*示例/)).toBeVisible();
   } finally {
     vi.unstubAllGlobals();
@@ -168,6 +176,10 @@ it("distinguishes available history from the selected window in Beijing time", (
   render(
     <HistoryCoverage r={r} start={r.queue_since - 60} end={r.first + 60} />,
   );
+  const control = screen.getByText("时间详情");
+  expect(control.closest("details")!.open).toBe(false);
+  expect(screen.getByText(/14:32$/)).toBeVisible();
+  fireEvent.click(control);
   for (const time of ["12:32:28", "13:32:28", "14:32:28"]) {
     expect(screen.getByText(new RegExp(time))).toBeVisible();
     expect(csv(r)).toContain(time);
@@ -185,4 +197,51 @@ it("marks over-limit tasks and includes them in the issues filter", () => {
   expect(screen.getByText("超限").closest("button")?.title).toContain(
     "上限 24 GiB",
   );
+});
+
+it("keeps missing coverage distinct from a fully sampled hour", () => {
+  const r = mock("/analytics") as Report;
+  const { rerender } = render(<HistoryCoverage r={r} start={1} end={3601} />);
+  expect(screen.getByText(/100%/)).toBeVisible();
+  rerender(
+    <HistoryCoverage
+      r={{ ...r, first: null, covered_seconds: 0 }}
+      start={1}
+      end={3601}
+    />,
+  );
+  expect(screen.getByText(/所选区间暂无记录/)).toBeVisible();
+  expect(screen.getByText(/0%/)).toBeVisible();
+});
+it("groups alerts, handles page changes and navigates to the right subject", () => {
+  const jump = vi.fn();
+  const group = {
+    subject: "test",
+    subject_type: "group",
+    code: "sharing.coordinate",
+    message: "等待协调",
+    severity: "warning",
+  };
+  const alerts = [
+    group,
+    ...d.alerts,
+    d.alerts[0],
+    { ...d.alerts[2], subject: "task3" },
+  ];
+  const { rerender } = render(<Attention d={{ ...d, alerts }} jump={jump} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(3);
+  const row = screen.getByRole("button", { name: /资源超限/ });
+  expect(row).toHaveTextContent(/240 CPU.*2048 GiB/);
+  expect(row.textContent?.match(/240 CPU/g)).toHaveLength(1);
+  fireEvent.click(row);
+  expect(jump).toHaveBeenCalledWith({ task: "task0" });
+  fireEvent.click(screen.getByRole("button", { name: "下一页提醒" }));
+  fireEvent.click(screen.getByRole("button", { name: /等待协调/ }));
+  expect(jump).toHaveBeenCalledWith({ view: "members", group: "test" });
+  rerender(<Attention d={d} jump={jump} />);
+  expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: /需要关注/ }));
+  expect(screen.queryByRole("listitem")).toBeNull();
+  rerender(<Attention d={{ ...d, alerts: [] }} jump={jump} />);
+  expect(screen.queryByText(/需要关注/)).toBeNull();
 });

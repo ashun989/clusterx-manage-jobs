@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download } from "lucide-react";
+import { Download, CalendarClock, ChevronDown } from "lucide-react";
 import { api, errorMessage } from "../api";
 import {
   type Report,
@@ -32,6 +32,15 @@ const shanghai = new Intl.DateTimeFormat("zh-CN", {
 const stamp = (ts?: number | null) =>
   ts == null ? "暂无数据" : shanghai.format(ts * 1000);
 
+const brief = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
 export function HistoryCoverage({
   r,
   start,
@@ -41,42 +50,68 @@ export function HistoryCoverage({
   start: number;
   end: number;
 }) {
+  const seconds = Math.min(end - start, Math.max(0, r.covered_seconds));
+  const ratio = (seconds / (end - start)) * 100;
+  const percent =
+    ratio > 0 && ratio < 0.1
+      ? "<0.1%"
+      : ratio < 100 && ratio > 99.9
+        ? ">99.9%"
+        : Number(ratio.toFixed(1)) + "%";
   return (
-    <section className="panel coverage" aria-label="统计时间">
-      <div className="tools">
-        <h2>
-          统计时间 <small>北京时间</small>
-        </h2>
+    <details className="coverage">
+      <summary>
+        <CalendarClock size={16} aria-hidden="true" />
         <span>
-          已选 {stamp(start)} 至 {stamp(end)}
+          {r.first == null ? (
+            "所选区间暂无记录"
+          ) : (
+            <>
+              统计起点 <b>{brief.format(r.first * 1000)}</b>
+            </>
+          )}{" "}
+          <small>北京时间</small>
         </span>
+        <span className="coverage-meter">
+          <span className="bar" aria-hidden="true">
+            <i style={{ width: ratio + "%" }} />
+          </span>
+          有效覆盖 <b>{duration(seconds)}</b> · {percent}
+        </span>
+        <span className="coverage-toggle">
+          时间详情 <ChevronDown size={14} aria-hidden="true" />
+        </span>
+      </summary>
+      <div>
+        <dl>
+          <div>
+            <dt>所选区间</dt>
+            <dd>
+              {stamp(start)} 至 {stamp(end)}
+            </dd>
+          </div>
+          <div>
+            <dt>实际统计起点</dt>
+            <dd>{stamp(r.first)}</dd>
+          </div>
+          <div>
+            <dt>队列最早记录</dt>
+            <dd>{stamp(r.queue_since)}</dd>
+          </div>
+          <div>
+            <dt>分组与成员最早记录</dt>
+            <dd>{stamp(r.breakdown_since)}</dd>
+          </div>
+        </dl>
+        <small>
+          有效覆盖按所选时段内有数据的时长计算。
+          {r.first != null && r.first > start && "较早的时段未计入用量。"}
+          卡时按相邻采样间隔估算，断采最多延续两轮。平均算力按上报卡数和时长加权。分组与成员仅统计归属完整的采样。
+          {r.partial_samples > 0 &&
+            "已排除 " + r.partial_samples + " 个不完整样本。"}
+        </small>
       </div>
-      <div className="coverage-dates">
-        <div>
-          <small>队列统计起点</small>
-          <b>{stamp(r.queue_since)}</b>
-        </div>
-        <div>
-          <small>分组与成员统计起点</small>
-          <b>{stamp(r.breakdown_since)}</b>
-        </div>
-        <div>
-          <small>所选对象在区间内的统计起点</small>
-          <b>{stamp(r.first)}</b>
-        </div>
-        <div>
-          <small>有效覆盖时长</small>
-          <b>{duration(r.covered_seconds)}</b>
-        </div>
-      </div>
-      {r.first == null ? (
-        <small>所选时段内没有该对象的有效记录。</small>
-      ) : (
-        r.first > start && (
-          <small>区间开始时尚无有效数据，较早的时段未计入用量。</small>
-        )
-      )}
-    </section>
+    </details>
   );
 }
 
@@ -307,8 +342,8 @@ export function History({
         <p className="empty">正在统计采样记录…</p>
       ) : (
         <>
-          <HistoryCoverage r={r} start={start} end={end} />
           <section className="panel analysis">
+            <HistoryCoverage r={r} start={start} end={end} />
             <div className="tools">
               <h2>{name || "队列"}趋势</h2>
               <div className="seg">
@@ -345,11 +380,6 @@ export function History({
                 </div>
               </>
             )}
-            <p className="note">
-              卡时按相邻采样间隔估算，断采最多延续两轮。平均算力按上报卡数和时长加权。分组与成员统计仅纳入归属完整的采样。
-              {r.partial_samples > 0 &&
-                "分项统计已排除 " + r.partial_samples + " 个不完整样本。"}
-            </p>
           </section>
           <div className="pair">
             <Ranking rows={r.groups} scope="group" choose={select} />

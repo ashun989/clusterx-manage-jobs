@@ -1,13 +1,7 @@
 import { useState, lazy, Suspense, useMemo, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Cpu,
-  Layers3,
-  Hourglass,
-  Activity,
-  ChevronRight,
-  TriangleAlert,
-} from "lucide-react";
+import { Cpu, Layers3, Hourglass, Activity, ChevronRight } from "lucide-react";
+import { Attention } from "./Attention";
 import { api } from "../api";
 import { type Dashboard, type Point, type Jump, pct, when } from "../types";
 const Chart = lazy(() => import("./Chart"));
@@ -223,34 +217,7 @@ export function Overview({ d, jump, dark }: Props & { dark: boolean }) {
           ))}
         </section>
       </div>
-      {d.alerts.length > 0 && (
-        <details className="notice" open={d.alerts.length <= 2}>
-          <summary>
-            <TriangleAlert size={14} /> 需要关注 · {d.alerts.length} 项
-            {d.tasks.some((t) => t.resource_violation) && " · 含资源超限"}
-          </summary>
-          {d.alerts.map((a, i) => {
-            const t = d.tasks.find((t) => t.workload_id === a.subject);
-            return (
-              <button
-                key={i}
-                className="plain"
-                onClick={() =>
-                  jump(
-                    t
-                      ? { task: t.workload_id }
-                      : a.subject_type === "group"
-                        ? { view: "members", group: a.subject }
-                        : { view: "tasks", stage: "issues" },
-                  )
-                }
-              >
-                {t?.workload_name ?? a.subject}　{a.message}
-              </button>
-            );
-          })}
-        </details>
-      )}
+      <Attention d={d} jump={jump} />
     </>
   );
 }

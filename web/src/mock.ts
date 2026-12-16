@@ -40,8 +40,16 @@ export function mock(path: string) {
     requested_gpu: i < 15 ? 16 : 8,
     waiting_gpu: i < 15 ? 0 : 8,
     nodes: ["node-1"],
-    issues: [],
-    resource_violation: false,
+    issues:
+      i === 0
+        ? [
+            "每节点申请 240 CPU，上限 224 CPU",
+            "每节点申请 2048 GiB 内存，上限 1920 GiB",
+          ]
+        : i === 2
+          ? ["历史算力指标低于或等于阈值"]
+          : [],
+    resource_violation: i === 0,
     runtime_hours: i < 15 ? 1.3 : null,
   }));
   const points = Array.from({ length: 60 }, (_, i) => ({
@@ -71,7 +79,29 @@ export function mock(path: string) {
       tasks,
       telemetry,
       warnings: [],
-      alerts: [],
+      alerts: [
+        {
+          subject_type: "workload",
+          subject: "task0",
+          severity: "error",
+          code: "resource.training.cpu_ratio",
+          message: "每节点申请 240 CPU，上限 224 CPU",
+        },
+        {
+          subject_type: "workload",
+          subject: "task0",
+          severity: "error",
+          code: "resource.training.memory_ratio",
+          message: "每节点申请 2048 GiB 内存，上限 1920 GiB",
+        },
+        {
+          subject_type: "workload",
+          subject: "task2",
+          severity: "error",
+          code: "utilization.low_gpu_activity",
+          message: "historical GPU compute is at or below its limit",
+        },
+      ],
       min_wait_minutes: 10,
       min_jobs: 1,
     };
@@ -90,7 +120,7 @@ export function mock(path: string) {
       totals: stats,
       covered_seconds: 3600,
       first: points[0].ts,
-      queue_since: points[0].ts-3600,
+      queue_since: points[0].ts - 3600,
       breakdown_since: points[0].ts,
       last: points.at(-1)!.ts,
       partial_samples: 0,
