@@ -185,6 +185,19 @@ def _workload_limits(
     unknown_resources = False
     kind = str(workload.get("type") or "unknown")
     placements = workload.get("placements") or []
+    # The AID instance spec is per instance. CPU-only instances have no GPU
+    # telemetry to locate their host. Evaluate the spec without inventing a node.
+    if (
+        kind == "aid"
+        and not placements
+        and workload.get("resource_basis") == "requested"
+    ):
+        placements = [
+            dict(
+                cpu=workload.get("total_cpu"),
+                memory_gib=workload.get("total_memory_gib"),
+            )
+        ]
     anchor = (
         workload.get("runtime_anchor_time")
         or workload.get("start_time")

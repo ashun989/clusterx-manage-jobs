@@ -286,6 +286,7 @@ export function SubscriptionsProvider({ children }: { children: ReactNode }) {
               <label className="subscription-checkbox" key={rule.code}><input type="checkbox" checked={prefs.events.includes(rule.code)} disabled={!rule.configured && !prefs.events.includes(rule.code)}
                 onChange={event => setPrefs({ ...prefs, events: event.target.checked ? [...prefs.events, rule.code] : prefs.events.filter(code => code !== rule.code) })} />
                 {rule.label}{!rule.configured && <small>平台规则未启用</small>}</label>)}</fieldset>
+            {prefs.events.includes("policy.resources") && <p className="muted">资源超限按状态变化提醒。首次观测已超限或持续超限时不重复发信，恢复后再次超限会提醒。</p>}
             {prefs.events.includes("queue.wait") && <label>排队时长<select value={prefs.queue_minutes} onChange={event => setPrefs({ ...prefs, queue_minutes: Number(event.target.value) })}>
               {caps?.queue_minutes.map(minutes => <option key={minutes} value={minutes}>{minutes} 分钟</option>)}</select></label>}
             <button disabled={busy}>保存提醒设置</button>

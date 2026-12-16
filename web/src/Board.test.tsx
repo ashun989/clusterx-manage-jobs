@@ -10,7 +10,7 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { Account, Members } from "./features/Members";
 import { Tasks, matches } from "./features/Tasks";
-import { csv } from "./features/History";
+import { csv, HistoryCoverage } from "./features/History";
 import { mock } from "./mock";
 import { type Dashboard, type Report } from "./types";
 import { useState } from "react";
@@ -123,7 +123,7 @@ it("quotes CSV fields and neutralizes formula prefixes", () => {
 
 it("shows highlights before opening the release notes", () => {
   render(<ReleaseNotes />);
-  const line = screen.getByText(/全员用量、逐卡明细/);
+  const line = screen.getByText(/历史分析标明统计起点/);
   expect(line).toBeVisible();
   expect(line.closest("summary")).toHaveTextContent("v" + version + " 更新");
   const notes = line.closest("details")!;
@@ -158,4 +158,31 @@ it("uses deployment contacts and omits missing or invalid links", () => {
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("distinguishes available history from the selected window in Beijing time", () => {
+  const r = mock("/analytics") as Report;
+  r.queue_since = Date.parse("2026-01-05T04:32:28Z") / 1000;
+  r.breakdown_since = r.queue_since + 3600;
+  r.first = r.queue_since + 7200;
+  render(
+    <HistoryCoverage r={r} start={r.queue_since - 60} end={r.first + 60} />,
+  );
+  for (const time of ["12:32:28", "13:32:28", "14:32:28"]) {
+    expect(screen.getByText(new RegExp(time))).toBeVisible();
+    expect(csv(r)).toContain(time);
+  }
+  expect(screen.getByText(/较早的时段未计入用量/)).toBeVisible();
+});
+it("marks over-limit tasks and includes them in the issues filter", () => {
+  const task = {
+    ...d.tasks[0],
+    resource_violation: true,
+    issues: ["每节点申请 25 GiB 内存，上限 24 GiB"],
+  };
+  render(<Wrapper source={{ ...d, tasks: [task, ...d.tasks.slice(1)] }} />);
+  fireEvent.click(screen.getByRole("button", { name: "异常" }));
+  expect(screen.getByText("超限").closest("button")?.title).toContain(
+    "上限 24 GiB",
+  );
 });

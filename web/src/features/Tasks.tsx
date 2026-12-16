@@ -50,8 +50,15 @@ const cols: ColumnDef<Task>[] = [
     accessorKey: "workload_name",
     cell: ({ row: { original: t } }) => (
       <>
-        <button title={t.workload_name} className="taskname plain">
-          {t.issues.length > 0 && <em>● </em>}
+        <button
+          title={[t.workload_name, ...t.issues].join("\n")}
+          className="taskname plain"
+        >
+          {t.resource_violation ? (
+            <em className="limit-flag">超限</em>
+          ) : (
+            t.issues.length > 0 && <em>● </em>
+          )}
           {t.workload_name}
         </button>
         <small>

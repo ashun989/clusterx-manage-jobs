@@ -93,6 +93,10 @@ class DashboardTests(unittest.TestCase):
         snap.update(generated_at=self.start.isoformat())
         self.store.publish(snap)
         self.publish(60)
+        report = self.summary(start=75, end=120).json()
+        self.assertEqual(report["queue_since"], self.ts)
+        self.assertEqual(report["breakdown_since"], self.ts + 60)
+        self.assertEqual(report["first"], self.ts + 75)
         self.assertEqual(self.summary(end=120).json()["covered_seconds"], 120)
         self.assertEqual(
             self.summary("group", "alpha", end=120).json()["covered_seconds"], 60

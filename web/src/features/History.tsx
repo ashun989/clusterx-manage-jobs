@@ -10,7 +10,6 @@ import {
   fmt,
   pct,
   duration,
-  when,
 } from "../types";
 import type { Metric } from "./Chart";
 const Chart = lazy(() => import("./Chart"));
@@ -20,6 +19,67 @@ const metrics = {
   power: "功耗",
   waiting: "等待量",
 };
+const shanghai = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+const stamp = (ts?: number | null) =>
+  ts == null ? "暂无数据" : shanghai.format(ts * 1000);
+
+export function HistoryCoverage({
+  r,
+  start,
+  end,
+}: {
+  r: Report;
+  start: number;
+  end: number;
+}) {
+  return (
+    <section className="panel coverage" aria-label="统计时间">
+      <div className="tools">
+        <h2>
+          统计时间 <small>北京时间</small>
+        </h2>
+        <span>
+          已选 {stamp(start)} 至 {stamp(end)}
+        </span>
+      </div>
+      <div className="coverage-dates">
+        <div>
+          <small>队列统计起点</small>
+          <b>{stamp(r.queue_since)}</b>
+        </div>
+        <div>
+          <small>分组与成员统计起点</small>
+          <b>{stamp(r.breakdown_since)}</b>
+        </div>
+        <div>
+          <small>所选对象在区间内的统计起点</small>
+          <b>{stamp(r.first)}</b>
+        </div>
+        <div>
+          <small>有效覆盖时长</small>
+          <b>{duration(r.covered_seconds)}</b>
+        </div>
+      </div>
+      {r.first == null ? (
+        <small>所选时段内没有该对象的有效记录。</small>
+      ) : (
+        r.first > start && (
+          <small>区间开始时尚无有效数据，较早的时段未计入用量。</small>
+        )
+      )}
+    </section>
+  );
+}
+
 function csvCell(value: unknown) {
   const s = String(value ?? "");
   return (
@@ -50,6 +110,14 @@ export function csv(r: Report) {
       new Date(p.ts * 1000).toISOString(),
       ...[p.gpu, p.waiting, p.util, p.power].map((n) => String(n ?? "")),
     ]);
+  lines.push(
+    [],
+    ["统计时间", "北京时间"],
+    ["队列统计起点", stamp(r.queue_since)],
+    ["分组与成员统计起点", stamp(r.breakdown_since)],
+    ["所选对象在区间内的统计起点", stamp(r.first)],
+    ["有效覆盖秒数", String(Math.round(r.covered_seconds))],
+  );
   return "\ufeff" + lines.map((row) => row.map(csvCell).join(",")).join("\r\n");
 }
 function download(r: Report) {
@@ -239,6 +307,7 @@ export function History({
         <p className="empty">正在统计采样记录…</p>
       ) : (
         <>
+          <HistoryCoverage r={r} start={start} end={end} />
           <section className="panel analysis">
             <div className="tools">
               <h2>{name || "队列"}趋势</h2>
@@ -262,10 +331,6 @@ export function History({
                   <b>{r.totals.hours} GPU 卡时</b>
                   <span>平均算力 {pct(r.totals.utilization)}</span>
                   <span>峰值 {r.totals.peak} 卡</span>
-                  <small>
-                    有效覆盖 {duration(r.covered_seconds)} ·{" "}
-                    {when(r.first * 1000)} 起
-                  </small>
                 </div>
                 <Suspense fallback={<p>加载图表…</p>}>
                   <Chart points={r.points} dark={dark} metric={metric} />
@@ -281,10 +346,9 @@ export function History({
               </>
             )}
             <p className="note">
-              卡时按相邻采样间隔估算，断采最多延续两轮。平均算力按上报卡数和时长加权。分项统计从
-              v4 开始，仅纳入归属完整的采样。
+              卡时按相邻采样间隔估算，断采最多延续两轮。平均算力按上报卡数和时长加权。分组与成员统计仅纳入归属完整的采样。
               {r.partial_samples > 0 &&
-                "已排除 " + r.partial_samples + " 个不完整样本。"}
+                "分项统计已排除 " + r.partial_samples + " 个不完整样本。"}
             </p>
           </section>
           <div className="pair">

@@ -429,11 +429,11 @@ class PolicyTests(unittest.TestCase):
     def test_development_and_zero_gpu_training_limits(self):
         old = datetime.now(timezone.utc) - timedelta(hours=73)
         aid = workload("aid", "user", "aid", [placement("n", 1, 15, 240)], created=old)
-        zero_gpu_ok = workload("aid-zero-ok", "user", "aid", [placement("n", 0, 8, 140)])
-        zero_gpu_over = workload("aid-zero-over", "user", "aid", [placement("n", 0, 9, 141)])
+        zero_gpu_ok = workload("aid-zero-ok", "user", "aid", [placement("n", 0, 8, 24)])
+        zero_gpu_over = workload("aid-zero-over", "user", "aid", [placement("n", 0, 9, 25)])
         cpu = workload("cpu", "user", "trainingJob", [placement("n", 0, 15, 10)])
         result = apply_policy(
-            snapshot([node("n", 1, 44, 531)], [aid, zero_gpu_ok, zero_gpu_over, cpu]),
+            snapshot([node("n", 1, 44, 299)], [aid, zero_gpu_ok, zero_gpu_over, cpu]),
             self.policy,
         )
         by_id = {item["workload_id"]: item for item in result["workloads"]}

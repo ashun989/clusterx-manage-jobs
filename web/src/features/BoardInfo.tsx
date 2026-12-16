@@ -6,11 +6,16 @@ export function ReleaseNotes() {
     <details className="releases">
       <summary>
         <strong>v{version} 更新</strong>
-        <span>全员用量、逐卡明细、卡时导出与开发者联系方式</span>
+        <span>历史分析标明统计起点，资源超限提示显示申请量与上限</span>
         <ChevronDown size={16} aria-hidden="true" />
       </summary>
       <div>
         <h2>v{version} · 2026-12-16</h2>
+        <p>
+          补齐无 GPU
+          遥测的开发机规格检查。任务列表标记资源超限，点开可查看具体数值。队列和分组统计分别显示起点。
+        </p>
+        <h2>v4.0.1 · 2026-12-16</h2>
         <p>各页面顶部可查看更新记录，页脚可通过飞书或邮件联系开发者。</p>
         <h2>v4.0.0 · 2026-12-16</h2>
         <ul>

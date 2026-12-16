@@ -7,6 +7,20 @@ from datetime import datetime, timezone
 from .rules import _alert, _telemetry_summary, _workload_limits, _set_finding_facets
 
 
+def _describe_limit(finding):
+    observed, limit = finding["observed"], finding["limit"]
+    code = finding["code"]
+    if code in {"resource.development.cpu_limit", "resource.training.cpu_ratio"}:
+        return f"每节点申请 {observed['cpu_per_node']:g} CPU，上限 {limit['max_cpu_per_node']:g} CPU"
+    if code in {"resource.development.memory_limit", "resource.training.memory_ratio"}:
+        return f"每节点申请 {observed['memory_gib_per_node']:g} GiB 内存，上限 {limit['max_memory_gib_per_node']:g} GiB"
+    if code == "resource.development.gpu_limit":
+        return f"开发机申请 {observed['gpu']:g} 张 GPU，上限 {limit['max_gpu']:g} 张"
+    if code == "runtime.development.one_gpu_limit":
+        return f"单卡开发机已运行 {observed['runtime_hours']:g} 小时，上限 {limit['max_runtime_hours']:g} 小时"
+    return finding["message"]
+
+
 def evaluate(raw, policy):
     snap = deepcopy(raw)
     gpu = snap["resources"]["DEVICE"]
@@ -68,6 +82,7 @@ def evaluate(raw, policy):
         _set_finding_facets(row)
         for f in row["policy_findings"]:
             if f["status"] == "violation":
+                f["message"] = _describe_limit(f)
                 alerts.append(
                     _alert(
                         "error",
@@ -77,6 +92,8 @@ def evaluate(raw, policy):
                         code=f["code"],
                         category=f["category"],
                         subject_type="workload",
+                        observed=f["observed"],
+                        limit=f["limit"],
                     )
                 )
 

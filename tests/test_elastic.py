@@ -146,6 +146,29 @@ class ElasticTests(unittest.TestCase):
         self.assertFalse(s["pending_workloads"])
         self.assertEqual(s["groups"][0]["status"], "burst")
 
+    def test_aid_request_without_gpu_telemetry(self):
+        for gpu, cpu, memory, violations in (
+            (0, 8, 24, set()),
+            (0, 8, 25, {"memory_limit"}),
+            (0, 9, 24, {"cpu_limit"}),
+            (0, 9, 25, {"memory_limit", "cpu_limit"}),
+            (1, 14, 240, set()),
+            (1, 15, 241, {"memory_limit", "cpu_limit"}),
+        ):
+            data = raw()
+            aid = job("dev", "A", 1)
+            aid["spec"]["vc_job"]["tasks"][0]["resource_spec"] = dict(
+                accelerate_device_count=gpu, cpu_count=cpu, memory_gib=memory
+            )
+            data["workloads"] = [normalize(Mock(cfg={}), aid, "aid", "RUNNING", NOW)]
+            result = evaluate(data, POLICY)
+            row = result["workloads"][0]
+            self.assertEqual(row["placements"], [])
+            self.assertEqual({a["code"].split(".")[-1] for a in result["alerts"]}, violations)
+            for alert in result["alerts"]:
+                self.assertIn("上限", alert["message"])
+                self.assertTrue(alert["observed"] and alert["limit"])
+
     def test_partial_counts_only_gap(self):
         row = normalize(
             Mock(cfg={}), job("partial", "a"), "trainingJob", "PENDING", NOW, workers(1)

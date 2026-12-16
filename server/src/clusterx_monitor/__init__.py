@@ -1,3 +1,3 @@
 """Read-only Clusterx queue monitoring service."""
 
-__version__ = "4.0.0"
+__version__ = "4.0.2"

@@ -54,6 +54,8 @@ def message(store, item, username):
         extra = f"级别 {values['severity']}\n"
     elif code == "runtime.near_limit":
         extra = f"运行时限 {values['limit_hours']:g} 小时 · 提前 {values['lead_hours']:g} 小时\n"
+    elif code == "policy.resources" and values.get("messages"):
+        extra = "\n".join(values["messages"]) + "\n"
     elif values.get("codes"):
         extra = "规则 " + "、".join(values["codes"]) + "\n"
     msg["Subject"] = f"PT Monitor · {label}"

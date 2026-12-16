@@ -8,7 +8,7 @@
   },
   "development": {
     "zero_gpu_max_cpu_per_node": 8,
-    "zero_gpu_max_memory_gib_per_node": 140,
+    "zero_gpu_max_memory_gib_per_node": 24,
     "one_gpu_max_cpu_per_node": 14,
     "one_gpu_max_memory_gib_per_node": 240,
     "max_gpu": 1,

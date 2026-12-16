@@ -75,6 +75,7 @@ class Task(BaseModel):
     telemetry: Meter
     nodes: list[str]
     issues: list[str]
+    resource_violation: bool
 
 
 class Placement(BaseModel):
@@ -135,6 +136,10 @@ def task_fields(row):
     return {
         **row,
         "nodes": sorted({s for p in row["placements"] for s in (p["node"], p["pod"])}),
+        "resource_violation": any(
+            f["category"] == "resource-shape" and f["status"] == "violation"
+            for f in row.get("policy_findings", [])
+        ),
         "issues": [
             f["message"]
             for f in row.get("policy_findings", [])

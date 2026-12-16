@@ -49,6 +49,8 @@ class Report(BaseModel):
     users: list[Summary]
     totals: Summary
     covered_seconds: float
+    queue_since: float | None
+    breakdown_since: float | None
     first: float | None
     last: float | None
     partial_samples: int
@@ -160,6 +162,14 @@ def report(db, start, end, scope, name, limit=500):
     covered = 0.0
     first = last = None
     distribution = [0] * 4
+    # Retention can move these dates. They must not follow the selected range.
+    queue_since = db.execute(
+        "SELECT MIN(generated_ts) FROM history_points WHERE allocated_gpu IS NOT NULL"
+    ).fetchone()[0]
+    breakdown_since = db.execute("""
+        SELECT MIN(h.generated_ts) FROM history_points h
+        WHERE EXISTS (SELECT 1 FROM pt_samples s WHERE s.id=h.snapshot_id AND s.complete=1)
+    """).fetchone()[0]
     # Pre-v4 rows have queue counters only. Do not invent past membership.
     query = """
     WITH samples AS (
@@ -256,6 +266,8 @@ def report(db, start, end, scope, name, limit=500):
         users=summaries("user"),
         totals=data[scope].get(name, Aggregate()).summary(name),
         covered_seconds=covered,
+        queue_since=queue_since,
+        breakdown_since=breakdown_since,
         first=first,
         last=last,
         partial_samples=partial,

@@ -167,6 +167,8 @@ export interface components {
             nodes: string[];
             /** Issues */
             issues: string[];
+            /** Resource Violation */
+            resource_violation: boolean;
             /** Placements */
             placements: components["schemas"]["Placement"][];
             /** Gpus */
@@ -299,6 +301,10 @@ export interface components {
             totals: components["schemas"]["Summary"];
             /** Covered Seconds */
             covered_seconds: number;
+            /** Queue Since */
+            queue_since: number | null;
+            /** Breakdown Since */
+            breakdown_since: number | null;
             /** First */
             first: number | null;
             /** Last */
@@ -359,6 +365,8 @@ export interface components {
             nodes: string[];
             /** Issues */
             issues: string[];
+            /** Resource Violation */
+            resource_violation: boolean;
         };
         /** ValidationError */
         ValidationError: {

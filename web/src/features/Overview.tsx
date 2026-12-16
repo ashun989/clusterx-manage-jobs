@@ -1,5 +1,5 @@
-import { useState, lazy, Suspense, useMemo,useEffect } from "react";
-import { useQuery,useQueryClient } from "@tanstack/react-query";
+import { useState, lazy, Suspense, useMemo, useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Cpu,
   Layers3,
@@ -9,7 +9,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { api } from "../api";
-import { type Dashboard, type Point, type Jump, pct } from "../types";
+import { type Dashboard, type Point, type Jump, pct, when } from "../types";
 const Chart = lazy(() => import("./Chart"));
 type Props = { d: Dashboard; jump: Jump };
 export function Metrics({ d, jump }: Props) {
@@ -81,15 +81,26 @@ export function Metrics({ d, jump }: Props) {
 }
 export function Overview({ d, jump, dark }: Props & { dark: boolean }) {
   const [h, set] = useState(6);
-  const cache=useQueryClient()
-  type Trend={points:{generated_at:string,allocated_gpu:number|null}[]}
-  useEffect(()=>{
-    cache.setQueryData<Trend>(["trend",h],old=>{
-      if(!old||old.points.at(-1)?.generated_at===d.generated_at)return old
-      const min=Date.parse(d.generated_at)-h*3600000
-      return {points:[...old.points.filter(p=>Date.parse(p.generated_at)>=min),{generated_at:d.generated_at,allocated_gpu:d.capacity.allocated_gpu}]}
-    })
-  },[d,h,cache])
+  const cache = useQueryClient();
+  type Trend = {
+    points: { generated_at: string; allocated_gpu: number | null }[];
+  };
+  useEffect(() => {
+    cache.setQueryData<Trend>(["trend", h], (old) => {
+      if (!old || old.points.at(-1)?.generated_at === d.generated_at)
+        return old;
+      const min = Date.parse(d.generated_at) - h * 3600000;
+      return {
+        points: [
+          ...old.points.filter((p) => Date.parse(p.generated_at) >= min),
+          {
+            generated_at: d.generated_at,
+            allocated_gpu: d.capacity.allocated_gpu,
+          },
+        ],
+      };
+    });
+  }, [d, h, cache]);
   const { data, error } = useQuery({
     queryKey: ["trend", h],
     staleTime: Math.min(300000, d.interval_s * 5000),
@@ -119,11 +130,21 @@ export function Overview({ d, jump, dark }: Props & { dark: boolean }) {
         power: null,
         waiting: null,
       });
-    const result:Point[]=[]
-    for(const point of series){
-      const last=result.at(-1)
-      if(last&&point.ts-last.ts>Math.max(2*d.interval_s,3*h*3600/500))result.push({ts:last.ts+d.interval_s,gpu:null,waiting:null,util:null,power:null})
-      result.push(point)
+    const result: Point[] = [];
+    for (const point of series) {
+      const last = result.at(-1);
+      if (
+        last &&
+        point.ts - last.ts > Math.max(2 * d.interval_s, (3 * h * 3600) / 500)
+      )
+        result.push({
+          ts: last.ts + d.interval_s,
+          gpu: null,
+          waiting: null,
+          util: null,
+          power: null,
+        });
+      result.push(point);
     }
     return result;
   }, [data, d]);
@@ -145,7 +166,10 @@ export function Overview({ d, jump, dark }: Props & { dark: boolean }) {
             </div>
           </div>
           <div className="caption">
-            <i /> 已分配 GPU · 卡{" "}
+            <i /> 已分配 GPU · 卡
+            {!error && points.length > 1 && (
+              <span>{when(points[0].ts * 1000)} 起</span>
+            )}
             <button
               className="plain"
               onClick={() => jump({ view: "history", range: h + "h" })}
@@ -203,6 +227,7 @@ export function Overview({ d, jump, dark }: Props & { dark: boolean }) {
         <details className="notice" open={d.alerts.length <= 2}>
           <summary>
             <TriangleAlert size={14} /> 需要关注 · {d.alerts.length} 项
+            {d.tasks.some((t) => t.resource_violation) && " · 含资源超限"}
           </summary>
           {d.alerts.map((a, i) => {
             const t = d.tasks.find((t) => t.workload_id === a.subject);

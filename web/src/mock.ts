@@ -41,6 +41,7 @@ export function mock(path: string) {
     waiting_gpu: i < 15 ? 0 : 8,
     nodes: ["node-1"],
     issues: [],
+    resource_violation: false,
     runtime_hours: i < 15 ? 1.3 : null,
   }));
   const points = Array.from({ length: 60 }, (_, i) => ({
@@ -89,6 +90,9 @@ export function mock(path: string) {
       totals: stats,
       covered_seconds: 3600,
       first: points[0].ts,
+      queue_since: points[0].ts-3600,
+      breakdown_since: points[0].ts,
+      last: points.at(-1)!.ts,
       partial_samples: 0,
       wait_distribution: [3, 2, 1, 0],
     };

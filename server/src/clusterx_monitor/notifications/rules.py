@@ -81,7 +81,9 @@ def snapshot_signals(task, snapshot, policy, observed, pending):
     if kind in RULES["policy.resources"].kinds:
         violations = sorted({row["code"] for row in resource_findings if row.get("status") == "violation"})
         if violations or not any(row.get("status") == "unknown" for row in resource_findings):
-            result["policy.resources"] = signal(int(bool(violations)), codes=violations)
+            messages = sorted({row["message"] for row in resource_findings
+                               if row.get("status") == "violation" and row.get("message")})
+            result["policy.resources"] = signal(int(bool(violations)), codes=violations, messages=messages[:6])
     context = task.get("placement_context") or {}
     if snapshot.get("node_allocation", {}).get("enabled") and not any(
         row.get("code") == "placement.owner_unknown"

@@ -212,6 +212,23 @@ class NotificationTests(unittest.TestCase):
         assert "gpu.compute" in snapshot_signals(task, sample, configured, now[0], False)
 
 
+    def test_resource_email_only_on_new_violation(self):
+        store, now = fixture(self.folder)
+        task = workload(kind="aid")
+        task.update(total_gpu=0, stage="RUNNING")
+        follow(store, task, "policy.resources")
+        finding = dict(code="resource.development.memory_limit", category="resource-shape",
+                       status="violation", message="每节点申请 25 GiB 内存，上限 24 GiB")
+        for index, issues in enumerate(([finding], [], [finding], [finding])):
+            now[0] += 60
+            task["policy_findings"] = issues
+            store.observe(snapshot(now[0], running=[task]), policy())
+            store.consume()
+            assert store.status()["queue"] == ({} if index < 2 else {"pending": 1})
+        item = store.claim()
+        msg = message(store, item, "monitor@example.org")
+        self.assertIn(finding["message"], msg.get_content())
+
     def test_smtp_retries_only_known_temporary_errors(self):
         store, now = fixture(self.folder)
         c = store.challenge(EMAIL, "127.0.0.1")
