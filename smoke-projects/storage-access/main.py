@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import os
@@ -55,6 +56,31 @@ def parse_target(value: str) -> tuple[str, str, Path]:
     return storage_type, alias, path
 
 
+def parse_target_access(value: str) -> tuple[str, str]:
+    alias, separator, mode = value.partition("=")
+    if not separator or not SAFE_LABEL.fullmatch(alias) or mode not in {"ro", "rw"}:
+        raise argparse.ArgumentTypeError("target access must use ALIAS=ro|rw")
+    return alias, mode
+
+
+def check_read_only(directory: Path, expected: str) -> None:
+    """Read a development-machine fixture, then verify a fresh write is denied."""
+    with (directory / "payload.bin").open("rb") as stream:
+        actual = hashlib.sha256(stream.read(PAYLOAD_BYTES + 1)).hexdigest()
+    if actual != expected:
+        raise RuntimeError("read-only fixture SHA-256 mismatch")
+    probe = directory / "write-probe.bin"
+    try:
+        with probe.open("xb"):
+            pass
+    except OSError as exc:
+        if exc.errno not in {errno.EROFS, errno.EACCES, errno.EPERM}:
+            raise
+    else:
+        probe.unlink()
+        raise RuntimeError("read-only target unexpectedly accepted a write")
+
+
 def remove_empty_parents(target_root: Path, directory: Path) -> None:
     run_root = directory.parent
     smoke_root = run_root.parent
@@ -73,11 +99,20 @@ def check_target(
     alias: str,
     target_root: Path,
     run_id: str,
+    access_mode: str = "rw",
 ) -> dict[str, object]:
     data = payload()
     expected = hashlib.sha256(data).hexdigest()
     directory = target_root / ".clusterx-smoke" / run_id / alias
     path = directory / "payload.bin"
+    if access_mode == "ro":
+        check_read_only(directory, expected)
+        return {
+            "ok": True, "storage_type": storage_type, "alias": alias,
+            "access_mode": "ro", "bytes": len(data), "sha256": expected,
+            "read_verified": True, "write_denied": True,
+            "cleanup": False, "cleanup_owner": "development-machine",
+        }
     directory.mkdir(parents=True, exist_ok=False)
     try:
         with path.open("wb") as stream:
@@ -107,15 +142,18 @@ def check_target(
         "ok": True,
         "storage_type": storage_type,
         "alias": alias,
+        "access_mode": "rw",
         "bytes": len(data),
         "sha256": expected,
         "cleanup": True,
+        "cleanup_owner": "job",
     }
 
 
 def run(
     targets: list[tuple[str, str, Path]],
     run_id: str,
+    target_access: list[tuple[str, str]] | None = None,
 ) -> dict[str, object]:
     if not SAFE_LABEL.fullmatch(run_id):
         raise ValueError(
@@ -124,16 +162,27 @@ def run(
     target_types = {storage_type for storage_type, _, _ in targets}
     if target_types != {"file", "object"}:
         raise ValueError("at least one file and one object target are required")
+    aliases = [alias for _, alias, _ in targets]
+    if len(set(aliases)) != len(aliases):
+        raise ValueError("target aliases must be unique")
+    modes: dict[str, str] = {}
+    for alias, mode in target_access or []:
+        if alias not in aliases or alias in modes or mode not in {"ro", "rw"}:
+            raise ValueError("invalid, unknown or duplicate target access")
+        modes[alias] = mode
 
     results: list[dict[str, object]] = []
     for storage_type, alias, target_root in targets:
+        mode = modes.get(alias, "rw")
         try:
-            result = check_target(storage_type, alias, target_root, run_id)
+            result = check_target(storage_type, alias, target_root, run_id, mode)
         except Exception as exc:
             result = {
                 "ok": False,
                 "storage_type": storage_type,
                 "alias": alias,
+                "access_mode": mode,
+                "cleanup_owner": "development-machine" if mode == "ro" else "job",
                 "error_type": type(exc).__name__,
             }
         results.append(result)
@@ -157,9 +206,14 @@ def main() -> int:
         type=parse_target,
         help="Runtime-only storage target in TYPE:ALIAS:PATH form",
     )
+    parser.add_argument(
+        "--target-access", action="append", type=parse_target_access,
+        help="Per-target access expectation ALIAS=ro|rw; defaults to rw",
+    )
+    parser.add_argument("--result-file", type=Path, help="Optional shared JSON result path")
     args = parser.parse_args()
     try:
-        result = run(args.target, args.run_id)
+        result = run(args.target, args.run_id, args.target_access)
     except Exception as exc:
         result = {
             "ok": False,
@@ -167,6 +221,17 @@ def main() -> int:
             "run_id": args.run_id,
             "error_type": type(exc).__name__,
         }
+    if args.result_file:
+        temporary = args.result_file.with_name(args.result_file.name + ".tmp")
+        try:
+            with temporary.open("x", encoding="utf-8") as stream:
+                os.chmod(temporary, 0o600)
+                json.dump(result, stream, ensure_ascii=False, sort_keys=True)
+                stream.write("\n")
+            temporary.replace(args.result_file)
+        except Exception as exc:
+            result["ok"] = False
+            result["result_error_type"] = type(exc).__name__
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0 if result["ok"] else 1
 

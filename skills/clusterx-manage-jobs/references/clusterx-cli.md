@@ -1,6 +1,6 @@
 # Clusterx CLI Reference
 
-Source snapshot: Feishu document revision 77, Clusterx `2026.8.19`. This is a
+Source snapshot: Feishu document revision 135, Clusterx `2026.10.19`. This is a
 sanitized operational reference cross-checked against installed dynamic help.
 Always prefer the installed CLI when it differs from this snapshot.
 
@@ -67,6 +67,7 @@ The positional argument is the command to run. The verified option surface is:
 | `--sp-block` | A3 logical supernode chip count | unset |
 | `--image` | Container image | config/default |
 | `--mount`, `--empty-mount` | Repeatable volume mount | config/default |
+| `--mount-access-mode`, `--access-mode` | Default mode for mounts without an explicit mode | config/type default |
 | `--shm-size-gib` | Shared memory | `64` |
 | `--storage-ak-id`, `--storage-ak-secret` | Storage credentials | config/default |
 
@@ -74,7 +75,7 @@ When `CLUSTERX_MONITOR_URL` is configured, the wrapper can read the public
 training resource policy. Elastic queues have no fixed group node assignment.
 Never infer `--include` or `--exclude` from observed worker placement.
 
-Clusterx `2026.8.19` joins positional command tokens without shell quoting.
+Clusterx `2026.10.19` joins positional command tokens without shell quoting.
 Never submit `bash -c`, `bash -lc`, `sh -c`, or equivalent command-string forms.
 Invoke an absolute runner script and pass settings through repeated
 `-e KEY=VALUE` arguments.
@@ -238,10 +239,60 @@ preview; longer names fail before creation with `invalid TrainingJob.Name`.
 
 ## Storage and safety
 
-Simple file storage uses `TYPE:ID:MOUNT_PATH[:SUBDIR]`; multiple mounts may be
+Simple file storage uses `TYPE:ID:MOUNT_PATH[:SUBDIR][:ACCESS_MODE]`; multiple mounts may be
 comma-separated. Complex PV_AOSS mounts use one quoted JSON object containing
 type, name, endpoint, mount path, subdirectory, and metadata items. Validate
 JSON before submission and keep it in one shell argument.
+
+### Mount access modes (2026.10.19)
+
+Use `ro` (read-only), `rw` (read-write), or `unspecified`. JSON and YAML mounts
+use the `access_mode` field and accept these aliases or the full SSP enums
+`VOLUME_ACCESS_MODE_READ_ONLY`, `VOLUME_ACCESS_MODE_READ_WRITE`, and
+`VOLUME_ACCESS_MODE_UNSPECIFIED`.
+
+```bash
+--mount 'PV_AFS:<volume-id>:<mount-path>:checkpoint:rw'
+--mount 'PV_AFS:<volume-id>:<mount-path>::ro'
+--mount '{"type":"PV_AFS","id":"<volume-id>","mount_path":"<mount-path>","access_mode":"ro"},'
+--mount-access-mode ro
+```
+
+The trailing comma in the JSON example is intentional: with the tested
+Cyclopts 4.22.2 dependency, a bare JSON object is decoded to a dict before
+Clusterx's `list[str]` validation and fails with `mount.0 ... string_type`.
+Keeping a trailing mount separator preserves the string; Clusterx ignores
+the empty final entry. Protected YAML config mounts do not need this workaround.
+
+Mode precedence is a mount's own value (CLI shorthand, JSON or config) > CLI
+`--mount-access-mode` / `--access-mode` > config `ssp.mount_access_mode` > the
+volume-type default. AFS and PV_OCEANSTOR default to read-write; other types
+omit the field when no mode is resolved. Explicit `unspecified` is an enum
+sent to the service, not a promise of read-only access. Blank strings and null
+fall through; invalid nonblank modes, including YAML booleans, fail before
+submission rather than silently granting writes.
+
+The mode belongs in segment 5: `...:<mount-path>:ro` is invalid, not shorthand
+for read-only. Use an empty fourth segment for no subdirectory. Escape colons
+and commas in subdirectories as `\:` and `\,`, and quote the complete argument.
+CLI mounts are appended to config mounts; a second mount at the same path is
+not a permission override. A global `ro` does not override an explicit config
+`rw`. Preserve existing permissions and use separate read-only input and
+writable output mounts when requested.
+
+The service rejects mounting the same OceanStor-backed file volume as both
+read-only and writable in one training job (`VOLUME_ACCESS_MODE_CONFLICT`),
+even at different paths. Use distinct volumes for different modes; do not
+add a read-only alias of an already writable volume to test enforcement.
+
+Storage smoke uses `--target-access ALIAS=ro|rw` (repeatable, default `rw`).
+Read-only checks require a development-machine fixture, verify its SHA-256,
+and require a fresh file creation to fail with a permission/read-only error.
+If creation unexpectedly succeeds, the probe is removed and the check fails.
+Fixture cleanup belongs to the development machine; writable checks clean up
+inside the job. Use `--result-file <shared-json-path>` for retained sanitized
+results. JSON records the mode and cleanup owner; a read-only target's
+`cleanup: false` means external cleanup is still required.
 
 Never display access keys, secret keys, signed URL credentials, tokens, private
 keys, or mount secrets. Prefer protected configuration over inline credentials.
@@ -264,3 +315,4 @@ privileged mode. Redact the preview and capture the returned job ID for later
 | 2026.7.28 | Added queue/job SSP metrics and A3 `--sp-block` scheduling |
 | 2026.8.11 | Added Worker filters, repeatable mounts, explicit environments, and batch stop filters |
 | 2026.8.19 | Fixed realtime logs, added historical log search, and added paginated node statistics |
+| 2026.10.19 | Added file-volume access modes, a global mount mode, and the fifth shorthand segment |

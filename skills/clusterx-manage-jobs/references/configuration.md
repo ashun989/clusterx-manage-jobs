@@ -20,6 +20,15 @@ Clusterx 本身通过 `CLUSTERX_CFG_PATH` 读取指定配置。使用本 Skill �
 `mount_path`，对象存储填写 `name`、`endpoint`、`mount_path` 以及受保护的
 `metadata.items` 凭据。不要把真实挂载 ID、内部 endpoint、路径或凭据写回模板。
 
+Clusterx `2026.10.19` 支持 `ssp.mount_access_mode` 设置全局挂载模式，并支持在
+每个挂载上设置 `access_mode: ro|rw|unspecified`（也接受对应 SSP 枚举）。
+优先级为：单挂载显式值 > CLI `--mount-access-mode`（别名 `--access-mode`）>
+配置全局值 > 卷类型默认值。AFS 和 PV_OCEANSTOR 未指定时默认为读写；其他类型
+不主动下发模式。`unspecified` 表示交给服务端决定，不代表只读。
+空字符串/null 继续回退，非法值与 YAML 布尔值会报错。全局 `ro` 无法覆盖挂载中
+已经显式配置的 `rw`。CLI 挂载追加到配置挂载，不用于覆盖相同路径的已有挂载。
+保留现有权限；需要保护数据时，将输入卷设为只读，输出卷保留读写。
+
 ## 全局配置
 
 默认将跨项目共用的持久化配置保存到：

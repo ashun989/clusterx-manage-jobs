@@ -157,6 +157,19 @@ class ConfigResolverTests(unittest.TestCase):
                 output.read_text(encoding="utf-8").splitlines(),
                 [str(config.resolve()), "log", "job-1"],
             )
+            env["CLUSTERX_MONITOR_URL"] = ""
+            env.pop("CLUSTERX_RESOURCE_POLICY", None)
+            for option in ("--mount-access-mode", "--access-mode"):
+                arguments = ["run", option, "ro", "--mount", "PV_AFS:volume:/fixture::ro",
+                             "--mount", '{"type":"PV_AFS","id":"volume","mount_path":"/output","access_mode":"rw"}',
+                             "bash", "/runner.sh"]
+                with self.subTest(option=option):
+                    run = subprocess.run(
+                        [sys.executable, str(MODULE_ROOT / "clusterx_exec.py"), "--cwd", str(project), "--", *arguments],
+                        text=True, capture_output=True, env=env,
+                    )
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(output.read_text().splitlines(), [str(config.resolve()), *arguments])
 
     def test_node_policy_uses_explicit_or_protected_identity_and_never_user_env(self):
         with tempfile.TemporaryDirectory() as directory:

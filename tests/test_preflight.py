@@ -19,7 +19,7 @@ class PreflightTests(unittest.TestCase):
             binary = temp / "clusterx"
             binary.write_text(
                 "#!/bin/sh\n"
-                "printf '%s\\n' 'clusterx 2026.8.19 access_token=leaked'\n",
+                "printf '%s\\n' 'clusterx 2026.10.19 access_token=leaked'\n",
                 encoding="utf-8",
             )
             binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
@@ -58,6 +58,15 @@ class PreflightTests(unittest.TestCase):
                 payload["checks"]["clusterx"]["compatibility"],
                 "tested",
             )
+            for version in ("2026.8.19", "2026.10.190", "2026.10.20"):
+                with self.subTest(version=version):
+                    binary.write_text(f"#!/bin/sh\nprintf '{version}\\n'\n")
+                    mismatch = subprocess.run(
+                        [sys.executable, str(SCRIPT), "--config", str(config), "--json"],
+                        text=True, capture_output=True, env=env,
+                    )
+                    self.assertEqual(mismatch.returncode, 1)
+                    self.assertIn("upgrade required", json.loads(mismatch.stdout)["checks"]["clusterx"]["compatibility"])
 
     def test_cluster_type_is_required(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -118,7 +127,7 @@ class PreflightTests(unittest.TestCase):
             )
             local.chmod(0o600)
             binary = temp / "clusterx"
-            binary.write_text("#!/bin/sh\nprintf 'clusterx 1.0\\n'\n", encoding="utf-8")
+            binary.write_text("#!/bin/sh\nprintf 'clusterx 2026.10.19\\n'\n", encoding="utf-8")
             binary.chmod(binary.stat().st_mode | stat.S_IXUSR)
             env = os.environ.copy()
             env.pop("CLUSTERX_CFG_PATH", None)

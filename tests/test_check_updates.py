@@ -18,6 +18,15 @@ SPEC.loader.exec_module(check_updates)
 
 
 class CheckUpdatesTests(unittest.TestCase):
+    def test_wheel_queries_are_removed_from_staging_and_fingerprint(self):
+        prefix = "https://packages.example/clusterx-2026.10.19-py3-none-any.whl?"
+        first = check_updates.normalize(prefix + "Signature=secret-one&Expires=1")
+        second = check_updates.normalize(prefix + "Signature=secret-two&Expires=2")
+        self.assertEqual(first, second)
+        self.assertNotIn("secret", first)
+        self.assertNotIn("Expires", first)
+        self.assertIn("2026.10.19", first)
+
     def test_ephemeral_feishu_media_urls_do_not_change_fingerprint(self):
         prefix = (
             "https://internal-api-drive-stream.feishu.cn/"

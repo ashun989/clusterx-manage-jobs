@@ -13,6 +13,8 @@ ssp:
   image: "<container-image>"
   tmpdir: "<shared-command-directory>"
   mount:
+    # Optional per-mount access_mode: ro | rw | unspecified (Clusterx 2026.10.19).
+    # AFS defaults to rw. A per-mount mode overrides global mount_access_mode.
     - type: PV_AFS
       id: "<file-storage-volume-id-1>"
       mount_path: "<file-storage-mount-path-1>"
