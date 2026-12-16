@@ -26,6 +26,7 @@ const stages = {
   PARTIAL: "部分分配",
   STARTING: "启动中",
   RUNNING: "运行中",
+  TERMINATING: "释放中",
 };
 export type Task = Workload & {
   stage: keyof typeof stages;
@@ -606,8 +607,8 @@ export function Usage({ snapshot: s }: { snapshot: Queue }) {
           ))}
           {!rows.length && <p className="eq-empty">当前范围没有任务</p>}
           <p className="eq-note">
-            展开任务查看实例与日志。启动中的任务已计入分配量，仅未分配的 GPU
-            计入等待需求。
+            展开任务查看实例与日志。启动中和释放中仍占用的卡计入分配量，仅未分配的
+            GPU 计入等待需求。
           </p>
         </section>
       </div>

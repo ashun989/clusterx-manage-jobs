@@ -201,3 +201,24 @@ it("preserves group usage when a saved member finishes the last task", () => {
   expect(screen.getByText("0 个任务 · 待分配 0 卡")).toBeVisible();
   expect(screen.getByText("组内目标余量 16 卡")).toBeVisible();
 });
+
+it("shows releasing workers independently of pending tasks", () => {
+  render(
+    <Usage
+      snapshot={{
+        ...data,
+        workloads: data.workloads.map((t) => ({
+          ...t,
+          stage: "TERMINATING",
+          status: "TERMINATING",
+        })),
+      }}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("按状态筛选"), {
+    target: { value: "TERMINATING" },
+  });
+  expect(screen.getByText("Atlas")).toBeVisible();
+  expect(screen.queryByText("Birch")).toBeNull();
+  expect(screen.getByText("1 项 · 已分配 16 卡")).toBeVisible();
+});

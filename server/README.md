@@ -23,6 +23,7 @@ once. Sum `total_gpu` across both workload lists to reconcile its allocation.
 | PARTIAL | pending_workloads | Assigned GPUs count towards group usage. Only the gap contributes to pressure |
 | STARTING | workloads | Fully assigned, still initializing |
 | RUNNING | workloads | Assigned resources and live telemetry |
+| TERMINATING | workloads | Training workers still holding GPUs during shutdown. No waiting demand |
 
 GPU targets are advisory. `burst` means a group is sharing capacity above its
 target. `coordinate` requires other groups to have unmet demand crossing

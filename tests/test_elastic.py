@@ -178,6 +178,53 @@ class ElasticTests(unittest.TestCase):
                     )
                 )
 
+    def test_releasing_workers_count_until_freed_without_waiting_demand(self):
+        c = Mock(cfg={})
+        c._get_queue_id.return_value = "/queues/q"
+        c.client._make_management_request.return_value = dict(
+            properties=dict(
+                type="ELASTIC",
+                quota=[
+                    dict(resource_type="DEVICE", total=32, allocated=8, unallocated=24)
+                ],
+            )
+        )
+        c.client.list_training_jobs.side_effect = [
+            dict(training_jobs=[]),
+            dict(training_jobs=[job("ending", "a")]),
+            dict(training_jobs=[job("ending", "a"), job("freed", "b")]),
+        ]
+
+        def fetch(name, **kwargs):
+            items = workers(2)
+            items[0]["phase"] = "TERMINATING" if name == "ending" else "TERMINATED"
+            items[1]["phase"] = "TERMINATED"
+            return dict(workers=items)
+
+        c.client.list_training_job_workers.side_effect = fetch
+        collector = ElasticCollector(c, "q", "cluster-p")
+        with (
+            patch(
+                "clusterx_monitor.collector._workspace_resource_lifecycle",
+                return_value=([], True),
+            ),
+            patch.object(collector.gateway, "query_gpu_telemetry", return_value=[]),
+            patch.object(collector.gateway, "query_workload_history", return_value={}),
+        ):
+            result = evaluate(collector.collect(), POLICY)
+        self.assertIn(
+            'state="TERMINATING"',
+            c.client.list_training_jobs.call_args.kwargs["filter_str"],
+        )
+        self.assertTrue(result["pending_complete"])
+        self.assertEqual(result["capacity"]["waiting_gpu"], 0)
+        self.assertEqual(result["capacity"]["attributed_gpu"], 8)
+        self.assertEqual(result["groups"][0]["allocated_gpu"], 8)
+        self.assertEqual(result["users"][0]["allocated_gpu"], 8)
+        self.assertEqual(result["users"][1]["workload_count"], 0)
+        self.assertEqual([w["stage"] for w in result["workloads"]], ["TERMINATING"])
+        self.assertEqual(result["workloads"][0]["policy_status"], "terminating")
+
     def test_queue_inventory_no_bound_nodes(self):
         c = Mock(cfg={})
         c._get_queue_id.return_value = "/queues/q"
@@ -194,9 +241,11 @@ class ElasticTests(unittest.TestCase):
                 ],
             )
         )
-        c.client.list_training_jobs.return_value = dict(
-            training_jobs=[job("first", "a")], total_size=1
-        )
+        c.client.list_training_jobs.side_effect = [
+            dict(training_jobs=[], total_size=0),
+            dict(training_jobs=[job("first", "a")], total_size=1),
+            dict(training_jobs=[], total_size=0),
+        ]
         c.client.list_training_job_workers.return_value = dict(
             workers=workers(2), total_size=2
         )

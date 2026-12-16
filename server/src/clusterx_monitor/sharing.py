@@ -64,7 +64,7 @@ def evaluate(raw, policy):
                     row, policy, now
                 )
             else:
-                row["policy_status"] = "starting"
+                row["policy_status"] = row["stage"].lower()
         _set_finding_facets(row)
         for f in row["policy_findings"]:
             if f["status"] == "violation":

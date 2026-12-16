@@ -137,6 +137,8 @@ def normalize(cluster, raw, kind, state, now, workers=()):
             else "RUNNING"
         )
     )
+    if state == "TERMINATING":
+        stage = "TERMINATING"
     uid = raw["uid"]
     name = raw["name"]
     return dict(
@@ -238,7 +240,7 @@ class ElasticCollector:
         resources = quota(props)
         records, warnings = {}, []
         complete = True
-        for state in ("PENDING", "RUNNING"):
+        for state in ("PENDING", "RUNNING", "TERMINATING"):
 
             def jobs(token):
                 return read(
@@ -251,6 +253,9 @@ class ElasticCollector:
                     complete = False
                     continue
                 records[raw["uid"]] = (raw, "trainingJob", state)
+            # Only training workers expose the remaining placements during teardown.
+            if state == "TERMINATING":
+                continue
             for kind, prefix in (("aid", "/aid/v1"), ("air", "/air/data/v1")):
                 rows, ok = read(
                     kind,
@@ -288,7 +293,11 @@ class ElasticCollector:
             return normalize(cluster, raw, kind, state, now, workers)
 
         with ThreadPoolExecutor(max_workers=6) as pool:
-            rows = list(pool.map(assemble, records.values()))
+            rows = [
+                row
+                for row in pool.map(assemble, records.values())
+                if row["stage"] != "TERMINATING" or row["total_gpu"] > 0
+            ]
         by_id = {w["workload_uid"]: w for w in rows}
         assigned = sum(w["total_gpu"] for w in rows)
         if resources["DEVICE"]["allocated"] != assigned:
