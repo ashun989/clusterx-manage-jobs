@@ -198,10 +198,12 @@ class SmokeProjectTests(unittest.TestCase):
             f'version = "{version}"',
             (ROOT / "server/pyproject.toml").read_text(encoding="utf-8"),
         )
-        self.assertEqual(
-            version,
-            json.loads((ROOT / "web" / "package.json").read_text(encoding="utf-8"))["version"],
-        )
+        web_version = (ROOT / "web/VERSION").read_text(encoding="utf-8").strip()
+        self.assertRegex(web_version, r"^\d+\.\d+\.\d+$")
+        for filename in ("package.json", "package-lock.json"):
+            package = json.loads((ROOT / "web" / filename).read_text(encoding="utf-8"))
+            self.assertEqual(web_version, package["version"])
+        self.assertNotIn(web_version, web_readme)
         client_version = (ROOT / "client/VERSION").read_text(encoding="utf-8").strip()
         self.assertEqual(
             client_version,
