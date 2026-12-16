@@ -1,0 +1,210 @@
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server/src"))
+from clusterx_monitor.elastic import ElasticCollector, normalize, pages, quota, scoped
+from clusterx_monitor.models import PolicyConfig
+from clusterx_monitor.sharing import evaluate
+from clusterx_monitor.store import SnapshotStore
+
+
+NOW = datetime.now(timezone.utc)
+RESOURCE = dict(accelerate_device_count=8, cpu_count=112, memory_gib=960)
+
+
+def job(uid, owner, replicas=2):
+    return dict(
+        uid=uid,
+        name=uid,
+        ownership=dict(creator_name=owner),
+        spec=dict(
+            queue=dict(id="/queues/q"),
+            vc_job=dict(tasks=[dict(replicas=replicas, resource_spec=RESOURCE)]),
+        ),
+        status=dict(create_time=(NOW - timedelta(minutes=15)).isoformat()),
+    )
+
+
+def workers(n):
+    return [
+        dict(
+            uid=str(i),
+            name="pod" + str(i),
+            host_ip="10.1.1." + str(i + 1),
+            resource=RESOURCE,
+            phase="RUNNING",
+        )
+        for i in range(n)
+    ]
+
+
+def raw():
+    cluster = Mock(cfg={})
+    return dict(
+        generated_at=NOW.isoformat(),
+        snapshot_id="test",
+        queue_mode="elastic",
+        warnings=[],
+        resources={"DEVICE": dict(total=32, allocated=16, unallocated=16)},
+        pending_complete=True,
+        telemetry_available=False,
+        workloads=[
+            normalize(
+                cluster, job("first", "A"), "trainingJob", "RUNNING", NOW, workers(2)
+            ),
+            normalize(cluster, job("second", "B"), "trainingJob", "PENDING", NOW),
+        ],
+    )
+
+
+POLICY = PolicyConfig(
+    groups={
+        "alpha": {"gpu_quota": 8, "members": ["a"]},
+        "beta": {"gpu_quota": 16, "members": ["b"]},
+        "default": {"gpu_quota": "remainder"},
+    }
+)
+
+
+class ElasticTests(unittest.TestCase):
+    def test_other_group_pressure_is_advisory(self):
+        s = evaluate(raw(), POLICY)
+        self.assertEqual(s["groups"][0]["status"], "coordinate")
+        self.assertEqual(s["groups"][0]["coordinate_with"], ["beta"])
+        self.assertEqual(s["groups"][-1]["gpu_quota"], 8)
+        self.assertEqual(s["capacity"]["waiting_gpu"], 16)
+        self.assertEqual(
+            [a["severity"] for a in s["alerts"] if a["kind"] == "sharing"], ["warning"]
+        )
+
+    def test_same_group_or_short_wait(self):
+        for field, value in [("user", "a"), ("queue_age_seconds", 599)]:
+            r = raw()
+            r["workloads"][1][field] = value
+            self.assertEqual(evaluate(r, POLICY)["groups"][0]["status"], "burst")
+
+    def test_incomplete_does_not_trigger_coordination_or_ready(self):
+        r = raw()
+        r["pending_complete"] = False
+        s = evaluate(r, POLICY)
+        self.assertEqual(s["groups"][0]["status"], "unknown")
+        self.assertFalse(any(a["kind"] == "sharing" for a in s["alerts"]))
+        store = SnapshotStore()
+        store.publish(s)
+        self.assertFalse(store.status(60)["ready"])
+
+    def test_starting_is_not_waiting(self):
+        r = raw()
+        w = workers(18)
+        w[-1]["phase"] = "INITIALIZING"
+        t = normalize(
+            Mock(cfg={}), job("second", "b", 18), "trainingJob", "PENDING", NOW, w
+        )
+        r["workloads"][1] = t
+        r["resources"]["DEVICE"] = dict(total=384, allocated=160, unallocated=224)
+        s = evaluate(r, POLICY)
+        self.assertEqual((t["stage"], t["worker_phases"]["RUNNING"]), ("STARTING", 17))
+        self.assertEqual(s["capacity"]["waiting_gpu"], 0)
+        self.assertEqual(s["capacity"]["attributed_gpu"], 160)
+        self.assertFalse(s["pending_workloads"])
+        self.assertEqual(s["groups"][0]["status"], "burst")
+
+    def test_partial_counts_only_gap(self):
+        row = normalize(
+            Mock(cfg={}), job("partial", "a"), "trainingJob", "PENDING", NOW, workers(1)
+        )
+        self.assertEqual(
+            (row["stage"], row["total_gpu"], row["waiting_gpu"]), ("PARTIAL", 8, 8)
+        )
+
+    def test_scoping_and_ambiguous_rows(self):
+        row = {
+            "current_properties": {
+                "workload_properties": {"queue": {"id": "/queues/cpu"}}
+            }
+        }
+        self.assertFalse(scoped(row, "/queues/q", "q"))
+        self.assertIsNone(scoped({}, "/queues/q", "q"))
+        self.assertIsNone(scoped(dict(row, queue="q"), "/queues/q", "q"))
+        with self.assertRaises(RuntimeError):
+            quota({"type": "RESERVED"})
+
+    def test_truncated_or_repeated_worker_page(self):
+        for token in [None, "repeat"]:
+            with self.assertRaises(RuntimeError):
+                list(
+                    pages(
+                        lambda _: dict(
+                            workers=workers(1), total_size=2, next_page_token=token
+                        ),
+                        "workers",
+                    )
+                )
+
+    def test_queue_inventory_no_bound_nodes(self):
+        c = Mock(cfg={})
+        c._get_queue_id.return_value = "/queues/q"
+        c.client._make_management_request.return_value = dict(
+            properties=dict(
+                type="ELASTIC",
+                quota=[
+                    dict(
+                        resource_type="DEVICE",
+                        total="384",
+                        allocated="17",
+                        unallocated="367",
+                    )
+                ],
+            )
+        )
+        c.client.list_training_jobs.return_value = dict(
+            training_jobs=[job("first", "a")], total_size=1
+        )
+        c.client.list_training_job_workers.return_value = dict(
+            workers=workers(2), total_size=2
+        )
+        aid = dict(
+            name="dev",
+            uid="aid",
+            current_properties=dict(
+                host_ip="10.120.1.1",
+                ownership=dict(creator_name="B"),
+                workload_properties=dict(
+                    queue=dict(id="/queues/q"),
+                    base_spec=dict(accelerate_device_count=1, cpu="14", memory="120Gi"),
+                ),
+            ),
+        )
+        collector = ElasticCollector(c, "q", "cluster-p")
+        metric = dict(
+            Hostname="host-10-1-1-1",
+            exported_pod="dev-0",
+            UUID="card",
+            monitor_metric="gpu-compute-util",
+            label_resource_compute_sensecore_cn_workload_uid="aid",
+        )
+        with (
+            patch(
+                "clusterx_monitor.collector._workspace_resource_lifecycle",
+                side_effect=[([], True), ([], True), ([aid], True), ([], True)],
+            ),
+            patch.object(
+                collector.gateway,
+                "query_gpu_telemetry",
+                return_value=[dict(metric=metric, value=[0, "32"])],
+            ),
+            patch.object(collector.gateway, "query_workload_history", return_value={}),
+        ):
+            s = evaluate(collector.collect(), POLICY)
+        c.client.list_queue_nodes.assert_not_called()
+        self.assertEqual(s["capacity"]["attributed_gpu"], 17)
+        self.assertEqual(len(s["workloads"]), 2)
+        self.assertEqual(s["workloads"][1]["telemetry"]["gpu_compute_util_avg_pct"], 32)
+        self.assertEqual(s["workloads"][1]["total_memory_gib"], 120)
+        self.assertEqual(
+            s["workloads"][1]["placements"][0]["node"],
+            s["workloads"][0]["placements"][0]["node"],
+        )

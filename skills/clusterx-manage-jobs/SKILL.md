@@ -1,6 +1,6 @@
 ---
 name: clusterx-manage-jobs
-description: Safely manage Clusterx PT/SSP training jobs and query a configured Monitor queue for capacity, quota, group-node placement, alerts, and scheduling suggestions. Use for Clusterx job submission, inspection, logs, statistics, stopping, configuration checks, or Monitor queue and node questions.
+description: Safely manage Clusterx PT/SSP training jobs and query a configured Monitor queue for capacity, quota, workload allocation, group sharing, and alerts. Use for Clusterx job submission, inspection, logs, statistics, stopping, configuration checks, or Monitor queue and node questions.
 ---
 
 # Clusterx Training Jobs
@@ -14,17 +14,11 @@ stopping, privileged mode, credentials, and remote documentation as sensitive.
   [references/clusterx-cli.md](references/clusterx-cli.md).
 - For global/project configuration discovery and precedence, read
   [references/configuration.md](references/configuration.md).
-- Install the independently released `clusterx-monitor-cli` 2.x before using
+- Install the independently released `clusterx-monitor-cli` 3.x before using
   the user-side CLI commands; this Skill contains no executable client code.
 - For a preflight check, run `clusterx-preflight`.
-- When `CLUSTERX_MONITOR_URL` is configured, node placement policy is checked
-  before `run`; resolve the identity from explicit `--cluster-user`, then
-  `CLUSTERX_USER`, then the protected local identity mapping. Never use
-  `$USER`; the value is the caller-supplied Clusterx identity.
-- For queue capacity, per-user/group usage, policy alerts, node fragmentation,
-  cached monitoring, or full-node scheduling simulation, run
-  `clusterx-monitor-cli`. It is a thin read-only client for the
-  configured `clusterx-monitor` service and never connects to Clusterx directly.
+- Use `clusterx-monitor-cli` with `CLUSTERX_MONITOR_URL` for cached elastic queue quota, tasks, group sharing, and alerts.
+
 - Run Clusterx through `clusterx-exec --cwd <project> --`
   so project configuration overrides the persistent global configuration and
   Clusterx stdout/stderr are redacted before they are returned.
@@ -37,19 +31,10 @@ stopping, privileged mode, credentials, and remote documentation as sensitive.
 - For command or JSON redaction, pipe the content to `clusterx-redact`; never
   pass secrets as script arguments.
 
-When node allocation is disabled by the Monitor administrator, its access
-response explicitly reports that the policy is disabled and exposes all nodes
-in the configured queue; do not add `--include` or other node restrictions for
-that reason. When it is enabled, `clusterx-monitor-cli nodes --mine` uses
-`--user` or `CLUSTERX_USER` and returns the caller's effective group pool.
-Placement findings
-are advisory by default; when the owner group has active group-local pending
-pressure, both `placement.outside_owned_pool` and
-`placement.quota_borrowed` findings become violations and propagate to the
-Workload's user and alerts. Unknown pressure keeps the finding as a warning
-with unknown evidence. Cross-group placement does not waive quota. Pending
-Workloads have no node placement and therefore do not produce placement
-warnings.
+An elastic queue has no fixed node owners. Never derive submission filters
+from group membership or observed hosts. Read `remaining_gpu` as available
+quota only. A PENDING job may already have every GPU assigned. Use
+`waiting_gpu` to measure unmet demand, and check `stage` for initialization.
 
 ## Act on user authorization
 
@@ -129,138 +114,22 @@ warnings.
    credentials.
 12. Suggest the relevant `get-job`, `log`, or `stats` follow-up.
 
-For SSP placement, `--include` and `--exclude` accept lowercase Kubernetes
-hostnames, not ECP node names. Derive a valid IPv4 address such as
-`10.140.62.215` as `host-10-140-62-215`. Prefer the Monitor node `hostname`
-field and use `host_ip` only for the same deterministic fallback; never invent
-a hostname when the IP is missing or invalid.
+For explicit placement, use only platform-confirmed hostnames on the target queue.
 
 ## Query and stop jobs
 
 - Execute `list`, `get-job`, `get-node`, `log`, and `stats` as read-only
   operations without confirmation unless another action is implied.
-- Use `clusterx-monitor-cli overview|users|groups|nodes|workloads|alerts` for cached
-  monitoring views and `clusterx-monitor-cli watch --count N --format jsonl` for a
-  bounded stream of complete snapshots. The service must already be running at
-  the configured endpoint; it may be deployed on another development machine
-  and shared by all clients. Never fall back to an ad-hoc live collection when
-  it is unavailable.
-- Use `clusterx-monitor-cli nodes --mine` with `--user <cluster-user>` or
-  `CLUSTERX_USER` to resolve the explicitly named user's group-owned nodes. When the administrator has
-  disabled node allocation, the same command returns all queue nodes and says
-  that the access scope is `all`; no user name is required in that mode.
-- Workload views expose resource creation time and normalized priority when the
-  Clusterx resource API provides them. Pending TrainingJob creation time is the
-  initial queue-age anchor; it is not a later retry/requeue transition. Pending
-  AID and AIR resources are included when their queue-scoped resource APIs
-  return them. Pressure is unknown if any pending source is incomplete or a
-  pending queue-age timestamp is unavailable. Missing priorities remain unknown
-  and must not be inferred from submission defaults.
-- With Clusterx 2026.8.19, monitor collection follows `next_page_token` to read
-  the complete bound-node inventory. Repeated cursors, duplicate node identity,
-  changing totals, truncated pages, or a changed before/after node signature
-  invalidate the refresh instead of publishing a partial snapshot.
-- Workload detail logs in the Web UI are lazy: opening a workload performs no
-  log request. Any Monitor viewer clicking **Load logs** for an exact Worker
-  fetches the latest 200 lines as a bounded realtime preview. The browser pages
-  that response locally, defaults to 20 lines on the last page, and preserves
-  the selected Worker, page size, and page across snapshot and manual log
-  refreshes. The response is `no-store` and never enters snapshots, SSE events,
-  history, or reports.
-- Group GPU, CPU, and memory quotas are independent. An omitted or null quota
-  is unlimited for that resource; only `default.gpu_quota` may use `remainder`.
-  Numeric GPU quotas must be multiples of 8. The `default` group's members are
-  derived as the current known users not explicitly assigned to another group;
-  keep its persisted `members` list empty.
-- Policy output uses structured findings. Filter list views with
-  `--finding-category`, `--finding-code`, and `--tag` (comma-separated within
-  each option), or use `--violations-only`. A finding has a stable code,
-  category, status, tags, observed values, limits, and optional history window.
-- Node allocation is queue-wide and advisory. Every live queue node has one
-  public effective owner when enabled; an unassigned node belongs to `default`.
-  Every running workload on another group's node produces a placement finding.
-  Compare the group's current remaining GPU quota with the sum of GPU on all
-  foreign placements: sufficient or unlimited quota produces
-  `placement.outside_owned_pool`, while insufficient remaining quota produces
-  `placement.quota_borrowed`. Physical free capacity in the group's own pool is
-  diagnostic evidence and does not change this classification. These findings
-  are warnings by default and become violations when the owner group reaches
-  group-local pending pressure, computed with the same `min_wait_minutes` and
-  `min_jobs` thresholds as queue pressure. Unknown pressure remains a warning.
-  Borrowing never suppresses quota findings. Pending workloads have no node
-  placement and never receive placement warnings.
-- Monitor resource/group editing is an administrator-only service capability,
-  not a Clusterx CRUD operation. Never request or transmit the administrator
-  password through the Skill. The operator initializes it interactively with
-  `clusterx-monitor admin init`; the Web UI writes only validated local policy
-  files and cannot submit, stop, or mutate Clusterx workloads.
-- Cold-start node allocation proposals are also administrator-only and are
-  preview operations, not scheduling permissions. The Web editor can request
-  workload-first, GPU-first, or user-first alternatives pinned to a snapshot
-  and group revision. Each feasible proposal assigns every current queue node
-  to exactly one group and matches every finite numeric GPU quota exactly with
-  aggregate node capacity; heterogeneous node sizes may be combined. The
-  proposal minimizes impact to running workloads and compares known aggregate
-  pending GPU, CPU, and memory demand with each group's assigned node capacity.
-  Pending demand gaps are aggregate indicators, not proof that each per-node
-  task shape will fit. Incomplete pending sources or unknown request shapes
-  must be surfaced with the proposal. CPU-only and memory-only running
-  workloads also count toward workload impact. A
-  remainder quota is resolved against the current queue snapshot; if its
-  resolved value is not a multiple of 8, all proposals are infeasible with a
-  diagnostic;
-  unknown/unattributed running workloads are shown as excluded context. A
-  proposal must be reviewed and saved through the structured group editor, and
-  it must not be applied after its snapshot or group revision is stale.
-- For requests such as "why can 2 x 8 GPU not schedule", run
-  `clusterx-monitor-cli plan --nodes 2 --gpus-per-node 8`. Add per-node CPU and memory
-  only when the requested workload specifies them. Use repeated `--strategy`
-  values from `min-gpu|min-workloads|min-users`, plus
-  `--candidate-scope fragmented|full|all`, `--candidate-node-scope
-  all|selected_group_nodes|other_group_nodes`, `--placement-relation
-  any|owned_only|foreign_only|mixed|includes_foreign`, `--alternatives 1..10`,
-  and workload, user, group, or over-quota filters as requested. The two
-  group-relative node scopes require repeated `--node-group` filters. `--group`
-  filters candidate Workloads independently. To restrict
-  coordination candidates by structured warnings or violations, add repeated
-  `--finding-category`, `--finding-code`, or `--finding-tag`. Every result is based on an
-  identified cached snapshot and is a coordination candidate, never permission
-  to stop anything. Exact and heuristic results must be labeled accurately.
-- Plan search uses CP-SAT. Treat `search_seconds` as the total budget shared by
-  requested strategies. Report each strategy status and termination reason;
-  `OPTIMAL` is proven, `FEASIBLE` is an independently verified incumbent, and
-  a greedy fallback remains heuristic. `candidate_scope` limits nodes that may
-  satisfy the target even when a selected workload spans other nodes.
-  `candidate_node_scope` independently limits effective group ownership, while
-  `placement_relation_scope` selects workloads by owned, foreign, or mixed
-  placements. With node allocation disabled, only `all` and `any` are valid;
-  non-default ownership filters are rejected. Pending workloads have no
-  placement and do not match placement filters.
-- When plan CPU or memory is omitted, report the resolved target derived from
-  the planning profile pinned in that snapshot. Explain that node effective,
-  stranded, and blocked values are relative to this standard profile and are
-  not universal scheduling impossibility claims. Report attribution-excluded
-  nodes/workloads and never use them or unknown-owner resources as release
-  candidates.
-- GPU compute, memory, and power telemetry are observational. They may be shown
-  with coverage counts but must never affect capacity attribution or default
-  candidate ranking. Unattributed node resources remain visible and are never
-  claimed as releasable.
-- The low-activity rule evaluates currently running GPU `trainingJob`, `aid`,
-  and `air` workloads after 60 minutes. The shipped policy uses sample-weighted
-  24-hour compute utilization or capacity/time-weighted memory utilization at
-  or below 20%, OR sample-weighted average per-GPU power at or below 25% of a
-  configurable 400 W reference (100 W/card). `low_utilization.gpu_power_limit_w`
-  is a queue-wide calculation reference, not a hardware power setting;
-  `gpu_power_threshold_pct` is nullable and omission/null disables the power rule
-  for older configurations. Compute/memory retain their paired availability
-  requirement; power is evaluated independently. Missing values are not zero;
-  partial evaluation is labeled `partial` and can still produce a finding.
-  Zero-GPU workloads are not applicable and short-running workloads warm up.
-  The Web UI displays power percentages in tables and overview, and total watts,
-  percentage, reference watts and sample counts in details;
-  sample count is not GPU coverage. Power never changes capacity attribution
-  or default candidate ranking.
+- Query cached `overview`, `users`, `groups`, `workloads`, and `alerts` views
+  through `clusterx-monitor-cli`. If the service is unavailable, report that
+  status and avoid inferring capacity. A queue can share its physical pool.
+- A group above its soft target may share idle capacity. When other groups
+  have sustained demand, `sharing.coordinate` asks the teams to coordinate.
+  No alert grants permission to stop a job. Check completeness and freshness
+  before interpreting availability. Missing telemetry is unknown.
+- Use the authenticated dashboard for local group policy changes. Keep admin
+  passwords and email verification codes out of chat.
+
 - For SSP Worker discovery, use `get-job <job-id> --workers`; use the live-help
   pagination, filter, and ordering options when the result set is large. Treat
   Worker fields as runtime observations and do not infer missing nodes.

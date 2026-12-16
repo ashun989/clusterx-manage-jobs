@@ -5,76 +5,36 @@ the configured Clusterx profile. It collects queue data, evaluates resource
 and group policy, stores aggregate history, exposes the HTTP API, and can
 optionally serve a built Web directory.
 
-## Features and boundaries
+## Elastic inventory
 
-- queue, node, workload, user and group snapshots;
-- quota, utilization, capacity and group-node placement findings;
-- public node ownership and explicit user-to-group access lookup;
-- optional mutually exclusive group node allocation with advisory placement
-  findings;
-- scheduling simulation, history, SSE events, metrics and lazy running-worker
-  logs;
-- authenticated local editing of resource policy and group allocation files.
-- authenticated cold-start node allocation previews with workload-, GPU-, and
-  user-impact priorities.
+The production collector requires an ELASTIC GPU queue. The v3 snapshot
+combines queue quotas, TrainingJob workers, queue-scoped AID/AIR inventory
+and workload UID telemetry. AID container addresses do not identify hosts.
+A single unambiguous telemetry match is required to display an AID placement.
 
-The Server never creates, stops or mutates Clusterx jobs. Pending workloads do
-not receive node placement findings. Every running Workload has an authoritative
-`placement_context`; every placement records its `owner_group` and ownership
-relation. `placement.outside_owned_pool` means the Workload had enough remaining
-GPU quota to cover every GPU placed on other groups' nodes.
-`placement.quota_borrowed` means that remaining quota was smaller than the
-foreign GPU total. Every running foreign placement produces one of these two
-findings. Both are warnings by default and become violations when the owner
-group has active group-local pending pressure. Unknown owner-group pressure
-remains a warning with explicit evidence. When allocation is disabled,
-placements are marked `unmanaged` rather than treated as owned.
+Read `capacity.total_gpu`, `allocated_gpu`, and `remaining_gpu` as quota
+counters. Physical free cards and fragmentation cannot be inferred. Worker
+assignments count even before a training job leaves PENDING. Each task appears
+once. Sum `total_gpu` across both workload lists to reconcile its allocation.
 
-Every node snapshot keeps the ECP node name in `node` as its stable internal
-identity and exposes the authoritative `host_ip` plus a nullable Clusterx
-`hostname`. For a valid IPv4 address the hostname is derived as lowercase
-`host-<dashed-ip>` (for example `10.140.62.215` becomes
-`host-10-140-62-215`). Group configuration and planner payloads continue to
-use the ECP node name; `clusterx run --include/--exclude` uses `hostname`.
+| Stage | Snapshot list | GPU accounting |
+| --- | --- | --- |
+| WAITING | pending_workloads | Unassigned request |
+| PARTIAL | pending_workloads | Assigned GPUs count towards group usage. Only the gap contributes to pressure |
+| STARTING | workloads | Fully assigned, still initializing |
+| RUNNING | workloads | Assigned resources and live telemetry |
 
-The planning API keeps resource candidate scope, Workload group filters, node
-owner group filters, and Workload placement relation independent. Non-default
-ownership filters are rejected when allocation is disabled, and group-relative
-node scopes require `node_owner_groups`. No invalid request is silently
-broadened to all nodes or all Workloads.
-The evaluated snapshot/API schema is version `2`; Server, Web, CLI and Skill
-version `3.x` must be deployed together and are not compatible with 2.x clients.
+GPU targets are advisory. `burst` means a group is sharing capacity above its
+target. `coordinate` requires other groups to have unmet demand crossing
+the configured job count and wait threshold. The alert requests coordination
+and takes no scheduling action. Incomplete attribution suppresses coordination
+and makes readiness fail. A temporary telemetry gap is reported separately.
 
-Pending pressure includes queue-scoped pending TrainingJobs, development AIDs,
-and deployment AIRs. AID/AIR rows must expose queue identity so workspace-level
-resources from another queue are not counted. The pending inventory is marked
-incomplete if a source cannot be read completely or a pending row cannot be
-scoped to the queue; queue and group pressure then remains unknown rather than
-being inferred from the sources that happened to respond. Pending resources are
-not assigned node placements.
-
-The administrator endpoint `POST /api/v1/admin/node-allocation/plans` accepts a
-retained `snapshot_id` and the current group-file revision, then returns three
-preview alternatives. Each alternative assigns every current queue node to
-exactly one group, requires every finite numeric GPU quota to match assigned
-node capacity exactly, and reports the running workloads, GPUs, and users affected by
-changing ownership. It also weighs known aggregate pending GPU, CPU, and memory
-demand for each group against the capacity assigned to that group. Pending
-resource gaps are aggregate indicators and do not prove per-replica placement
-feasibility. Missing pending sources or resource shapes are reported, and only
-known demand influences the objective. Unknown or unattributed running workloads
-are reported as context but do not influence the objective. CPU-only and
-memory-only running workloads contribute to workload impact. The result is never written automatically;
-the Web administrator must select a feasible proposal, review the draft, and
-save it through the normal revision-checked endpoint. A changed snapshot or
-group revision invalidates application of the preview.
-
-Numeric GPU quotas must be multiples of 8. When `default.gpu_quota` is
-`remainder`, the service resolves it from the current queue's total GPU
-capacity after subtracting explicit group quotas; if that result is not a
-multiple of 8, every cold-start proposal is returned as infeasible. The
-`default` group's members are the currently known users not explicitly
-assigned to another group and must remain empty in persisted configuration.
+Keep `node_allocation.enabled` false and omit node lists. Use multiples of
+eight for numeric GPU targets. The default group's members are derived. Its
+optional `remainder` target is the nonnegative difference between the queue
+quota and explicit targets. Excess targets produce a warning and are never
+rescaled automatically. Use a separate history database for each queue.
 
 ## Configuration
 
@@ -87,7 +47,7 @@ clusterx-monitor serve \
   --policy-config config/resource-policy.local.json \
   --group-config config/groups.local.yaml \
   --auth-config config/admin.local.yaml \
-  --history-db ~/.clusterx-monitor/history.sqlite3 \
+  --history-db ~/.clusterx-monitor/elastic-history.sqlite3 \
   --host 127.0.0.1 --port 8765
 ```
 
@@ -129,8 +89,8 @@ for Docker and systemd templates.
 - `/readyz`: snapshot readiness;
 - `/metrics`: Prometheus text metrics;
 - `/api/v1/...`: snapshots, policy, history, access and administration APIs;
-- `/api/v1/admin/node-allocation/plans`: authenticated cold-start allocation
-  previews (administrators only);
+- Placement plans and node access queries return HTTP 410 for elastic snapshots.
+
 - `/api/v1/events`: snapshot update stream.
 
 The service is intentionally scoped to one queue. It does not merge or expose

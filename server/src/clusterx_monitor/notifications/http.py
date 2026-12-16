@@ -131,7 +131,7 @@ def router(store, runtime):
             {"code": code, "label": rule.label, "kinds": rule.kinds,
              "configured": bool(code != "gpu.power" or policy and policy.low_utilization.gpu_power_threshold_pct is not None)
              and bool(not code.startswith("placement.") or policy and policy.node_allocation.enabled)}
-            for code, rule in RULES.items()
+            for code, rule in RULES.items() if not code.startswith("placement.")
         ] if enabled else []}
 
     @routes.post("/challenge", status_code=202)

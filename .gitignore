@@ -8,6 +8,7 @@ htmlcov/
 dist/
 build/
 .venv/
+.venv313/
 .env
 .env.*
 !.env.example

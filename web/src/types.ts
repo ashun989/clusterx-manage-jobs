@@ -19,6 +19,7 @@ export type ResourceUsage = {
 };
 
 export type Placement = {
+  phase?: string;
   gpu: number;
   cpu: number | null;
   memory_gib: number | null;

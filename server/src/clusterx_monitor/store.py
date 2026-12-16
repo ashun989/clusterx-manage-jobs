@@ -338,7 +338,7 @@ class SnapshotStore:
             "bound_gpu": capacity.get("bound_gpu"),
             "planning_eligible_gpu": capacity.get("planning_eligible_gpu"),
             "allocated_gpu": capacity.get("allocated_gpu"),
-            "free_gpu": capacity.get("free_gpu"),
+            "free_gpu": capacity.get("remaining_gpu", capacity.get("free_gpu")),
             "pending_workloads": len(snapshot.get("pending_workloads") or []),
             "pending_eligible_jobs": int(pressure.get("eligible_jobs") or 0),
             "alert_count": len(alerts),
@@ -429,7 +429,7 @@ class SnapshotStore:
             generated = datetime.fromisoformat(latest["generated_at"])
             age = max(0.0, (datetime.now(timezone.utc) - generated).total_seconds())
         result = {
-            "ready": latest is not None,
+            "ready": latest is not None and (latest.get("queue_mode") != "elastic" or bool(latest.get("pending_complete"))),
             "snapshot_id": latest.get("snapshot_id") if latest else None,
             "generated_at": latest.get("generated_at") if latest else None,
             "age_seconds": age,

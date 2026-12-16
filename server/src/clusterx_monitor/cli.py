@@ -45,7 +45,7 @@ def build_runtime(
     os.environ["CLUSTERX_CFG_PATH"] = str(config)
     from clusterx.launcher.ssp.ssp import SSPCluster
 
-    from .collector import ClusterCollector
+    from .elastic import ElasticCollector
     from .policy import PolicyManager
     from .service import MonitorRuntime
 
@@ -58,7 +58,7 @@ def build_runtime(
         policy_config, group_config, allow_unconfigured=True, audit_path=audit_log,
     )
     return MonitorRuntime(
-        ClusterCollector(cluster, str(queue), str(cluster_name)), policy,
+        ElasticCollector(cluster, str(queue), str(cluster_name)), policy,
         history_db=history_db, history_retention_days=history_retention_days,
         history_max_points=history_max_points, history_max_db_mib=history_max_db_mib,
     )

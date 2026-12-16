@@ -119,6 +119,7 @@ export function useMonitorData(historyRange: TrendRange) {
       generation.current += 1;
       historyGeneration.current += 1;
       refreshAbort.current?.abort();
+      refreshPromise.current = null;
       historyAbort.current?.abort();
       stream.close();
       window.clearInterval(timer);

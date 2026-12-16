@@ -1,0 +1,168 @@
+"""Elastic soft targets are advisory. Only unmet demand from other groups counts."""
+
+from collections import defaultdict
+from copy import deepcopy
+from datetime import datetime, timezone
+
+from .policy import _alert, _telemetry_summary, _workload_limits, _set_finding_facets
+
+
+def evaluate(raw, policy):
+    snap = deepcopy(raw)
+    gpu = snap["resources"]["DEVICE"]
+    now = datetime.fromisoformat(snap["generated_at"]).astimezone(timezone.utc)
+    members = {u: name for name, g in policy.groups.items() for u in g.members}
+    targets = {name: g.gpu_quota for name, g in policy.groups.items()}
+    explicit = sum(n for n in targets.values() if isinstance(n, int))
+    if targets["default"] == "remainder":
+        targets["default"] = max(0, gpu["total"] - explicit)
+    alerts = []
+    if explicit > gpu["total"]:
+        snap["warnings"].append(
+            f"各组软配额合计 {explicit} 卡，比队列多 {explicit - gpu['total']} 卡。请协调调整目标。"
+        )
+    complete = snap["pending_complete"]
+    threshold = policy.pending_pressure
+    rows = snap["workloads"]
+    by_user, by_group = defaultdict(list), defaultdict(list)
+    waiting, active, eligible = [], [], []
+
+    def metrics(items):
+        return _telemetry_summary(items, policy.low_utilization.gpu_power_limit_w)
+
+    for row in rows:
+        user = row["user"]
+        group = "unattributed" if user == "unknown" else members.get(user, "default")
+        row["group"] = group
+        by_group[group].append(row)
+        by_user[user].append(row)
+        row["telemetry"] = metrics([row])
+        row["policy_status"], row["policy_findings"] = "pending", []
+        if row["stage"] in ("WAITING", "PARTIAL"):
+            waiting.append(row)
+            if (
+                row["queue_age_seconds"] is None
+                or row["waiting_gpu"] is None
+                or user == "unknown"
+            ):
+                complete = False
+            elif (
+                row["waiting_gpu"] > 0
+                and row["queue_age_seconds"] >= threshold.min_wait_minutes * 60
+            ):
+                eligible.append(row)
+        else:
+            active.append(row)
+            if row["stage"] == "RUNNING":
+                row["policy_status"], row["policy_findings"] = _workload_limits(
+                    row, policy, now
+                )
+            else:
+                row["policy_status"] = "starting"
+        _set_finding_facets(row)
+        for f in row["policy_findings"]:
+            if f["status"] == "violation":
+                alerts.append(
+                    _alert(
+                        "error",
+                        "workload-policy",
+                        row["workload_id"],
+                        f["message"],
+                        code=f["code"],
+                        category=f["category"],
+                        subject_type="workload",
+                    )
+                )
+
+    def summary(items):
+        return dict(
+            allocated_gpu=sum(w["total_gpu"] for w in items),
+            waiting_gpu=sum(w["waiting_gpu"] or 0 for w in items),
+            workload_count=len(items),
+            telemetry=metrics(items),
+        )
+
+    def pressure(jobs):
+        return dict(
+            state="unknown"
+            if not complete
+            else "active"
+            if len(jobs) >= threshold.min_jobs
+            else "inactive",
+            eligible_jobs=len(jobs),
+            min_jobs=threshold.min_jobs,
+            min_wait_minutes=threshold.min_wait_minutes,
+        )
+
+    groups = []
+    for name in sorted(set(targets) | set(by_group)):
+        items = by_group[name]
+        totals = summary(items)
+        target = targets.get(name)
+        excess = max(0, totals["allocated_gpu"] - target) if target is not None else 0
+        others = [w for w in eligible if w["group"] != name]
+        coordinate = excess > 0 and pressure(others)["state"] == "active"
+        status = (
+            "unknown"
+            if not complete or name == "unattributed"
+            else "coordinate"
+            if coordinate
+            else "burst"
+            if excess
+            else "compliant"
+        )
+        demand = sorted({w["group"] for w in others}) if coordinate else []
+        if coordinate:
+            message = f"{name} 组超出软配额 {excess} 卡，{'、'.join(demand)} 组有任务等待资源，请协商共享。"
+            alerts.append(
+                _alert(
+                    "warning",
+                    "sharing",
+                    name,
+                    message,
+                    code="sharing.coordinate",
+                    category="quota",
+                    subject_type="group",
+                )
+            )
+        groups.append(
+            dict(
+                group=name,
+                gpu_quota=target,
+                extra_gpu=excess,
+                status=status,
+                coordinate_with=demand,
+                members=sorted({w["user"] for w in items}),
+                pending_pressure=pressure([w for w in eligible if w["group"] == name]),
+                **totals,
+            )
+        )
+    snap.update(
+        groups=groups,
+        users=[
+            dict(user=u, group=items[0]["group"], **summary(items))
+            for u, items in sorted(by_user.items())
+        ],
+        alerts=alerts,
+        workloads=active,
+        pending_workloads=waiting,
+        pending_complete=complete,
+        pending_pressure=pressure(eligible),
+        telemetry=metrics(rows),
+        capacity=dict(
+            total_gpu=gpu["total"],
+            allocated_gpu=gpu["allocated"],
+            remaining_gpu=gpu["unallocated"],
+            waiting_gpu=sum(w["waiting_gpu"] or 0 for w in waiting),
+            explicit_gpu_quota=explicit,
+            attributed_gpu=sum(w["total_gpu"] for w in rows),
+        ),
+    )
+    snap["telemetry_status"] = (
+        "unavailable"
+        if not snap["telemetry_available"]
+        else "partial"
+        if snap["telemetry"]["reported_gpu_count"] < gpu["allocated"]
+        else "available"
+    )
+    return snap

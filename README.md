@@ -9,7 +9,7 @@ Monitor 不创建、停止或修改 Clusterx 任务；任务生命周期仍由 C
 
 | 组件 | 内容 | 文档 |
 | --- | --- | --- |
-| Server | Monitor API、采集器、策略和调度模拟 | [server/README.md](server/README.md) |
+| Server | Monitor API、弹性队列采集、分组软配额和邮件提醒 | [server/README.md](server/README.md) |
 | Client | Monitor CLI、Clusterx wrapper、preflight 和脱敏工具 | [client/README.md](client/README.md) |
 | Web | 监控面板和管理员配置界面 | [web/README.md](web/README.md) |
 | Skill | Codex 使用规则、Clusterx 参考和配置指导 | [skills/clusterx-manage-jobs/SKILL.md](skills/clusterx-manage-jobs/SKILL.md) |
@@ -45,8 +45,15 @@ Server、Web、Client 和 Skill 各自维护自己的 `VERSION` 文件；组件 
 - Monitor 只读观察和分析资源与任务；任务生命周期由 Clusterx wrapper 负责。
 - 真实 Clusterx 配置、管理员配置、私有分组和本地策略属于本机部署数据，不得提交。
 
-节点分配、quota 和 CLI 身份规则请以 [Server](server/README.md)、[Client](client/README.md)、
+队列额度、共享提醒和 CLI 使用方法请以 [Server](server/README.md)、[Client](client/README.md)、
 [Web](web/README.md) 及 [Skill](skills/clusterx-manage-jobs/SKILL.md) 文档为准。
+
+## 弹性队列
+
+Monitor 3 使用独立的 GPU 弹性队列配置。首页可按组、成员、任务状态或实际落点查询。
+选择账号会在本机记住偏好。展开任务可查看每卡指标、实例和日志，或通过邮箱关注任务。
+管理员可编辑分组成员与 GPU 软配额。其他组有持续的未满足需求时才提示超额组协调。
+平台调度和任务生命周期始终由 Clusterx 管理。
 
 ## 快速开始
 

@@ -1,0 +1,387 @@
+"""Queue-first inventory. Never infer physical capacity from visible hosts."""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+import time
+from uuid import uuid4
+
+from . import collector as sdk
+from .gateway import ClusterxGateway
+
+
+def pages(fetch, field):
+    """Require complete, stable pages. A partial worker list would invent demand."""
+    seen, cursors = set(), set()
+    token = total = None
+    for _ in range(sdk.MAX_NODE_PAGES):
+        result = fetch(token)
+        count = sdk._response_total(result, field, default=total)
+        if total is not None and total != count:
+            raise RuntimeError(f"{field} changed during collection")
+        total = count
+        rows = result.get(field) or []
+        if not isinstance(rows, list):
+            raise RuntimeError(f"invalid {field} response")
+        for row in rows:
+            identity = row.get("uid") or (
+                row.get("name") if field == "workers" else None
+            )
+            if not identity or identity in seen or len(seen) >= sdk.MAX_PAGE_ITEMS:
+                raise RuntimeError(f"invalid or duplicate {field} identity")
+            seen.add(identity)
+            yield row
+        token = result.get("next_page_token")
+        if not token:
+            if total is not None and len(seen) != total:
+                raise RuntimeError(f"incomplete {field}")
+            return
+        if not rows or token in cursors:
+            raise RuntimeError(f"invalid {field} pagination")
+        cursors.add(token)
+    raise RuntimeError(f"too many {field} pages")
+
+
+def quota(properties):
+    if properties.get("type") != "ELASTIC":
+        raise RuntimeError(
+            "Monitor 3 requires an ELASTIC queue. Check the configured queue."
+        )
+    resources = {}
+    for item in properties.get("quota") or []:
+        kind = item["resource_type"]
+        if kind in resources:
+            raise RuntimeError("ambiguous queue quota")
+        values = {
+            k: sdk._optional_number(item.get(k))
+            for k in ("total", "allocated", "unallocated")
+        }
+        if None in values.values():
+            raise RuntimeError("missing queue quota values")
+        resources[kind] = {**values, "unit": item.get("unit")}
+    if "DEVICE" not in resources:
+        raise RuntimeError("GPU quota unavailable")
+    return resources
+
+
+def resource(spec):
+    return dict(
+        gpu=sdk._optional_number(spec.get("accelerate_device_count")),
+        cpu=sdk._optional_resource_number(spec.get("cpu_count", spec.get("cpu"))),
+        memory_gib=sdk._optional_resource_number(
+            spec.get("memory_gib", spec.get("memory")), memory=True
+        ),
+    )
+
+
+def placement(worker):
+    host = worker.get("host_ip")
+    node = (worker.get("node_info") or {}).get("name") or sdk._node_hostname(host)
+    phase = worker.get("phase", "UNKNOWN")
+    if not node or phase in {
+        "FAILED",
+        "SUCCEEDED",
+        "TERMINATED",
+        "COMPLETED",
+        "STOPPED",
+    }:
+        return None
+    fields = resource(worker.get("resource") or {})
+    if fields["gpu"] is None:
+        raise RuntimeError("assigned worker has no GPU count")
+    return dict(node=node, host_ip=host, pod=worker["name"], phase=phase, **fields)
+
+
+def normalize(cluster, raw, kind, state, now, workers=()):
+    spec = raw.get("spec") or {}
+    props = raw.get("current_properties") or raw.get("properties") or {}
+    owner = raw.get("ownership") or props.get("ownership") or {}
+    status = raw.get("status") or {}
+    created = sdk._parse_time(status.get("create_time") or raw.get("create_time"))
+    tasks = (spec.get("vc_job") or {}).get("tasks") or spec.get("tasks") or []
+    if not tasks:
+        base = (
+            (props.get("workload_properties") or {}).get("base_spec")
+            or spec.get("resource_spec")
+            or {}
+        )
+        tasks = [dict(resource_spec=base, replicas=spec.get("replicas", 1))]
+    shapes = [
+        (int(t.get("replicas", 1)), resource(t.get("resource_spec") or {}))
+        for t in tasks
+    ]
+    requested = (
+        sum(n * s["gpu"] for n, s in shapes)
+        if all(s["gpu"] is not None for _, s in shapes)
+        else None
+    )
+    places = [p for w in workers if (p := placement(w))]
+    if kind != "trainingJob" and state == "RUNNING" and requested is not None:
+        # AID exposes the instance specification directly. AIR may expose only
+        # aggregate replicas, so do not assign a guessed per-host placement.
+        # AID host_ip is a container address. Resolve a physical host only
+        # from a unique UID/pod telemetry match, never from the container IP.
+        allocated = requested
+    else:
+        allocated = sum(p["gpu"] for p in places)
+    gap = max(0, requested - allocated) if requested is not None else None
+    waiting = state == "PENDING" and (gap is None or gap > 0)
+    stage = (
+        ("PARTIAL" if allocated else "WAITING")
+        if waiting
+        else (
+            "STARTING"
+            if state == "PENDING" or any(p["phase"] != "RUNNING" for p in places)
+            else "RUNNING"
+        )
+    )
+    uid = raw["uid"]
+    name = raw["name"]
+    return dict(
+        workload_id=uid,
+        workload_uid=uid,
+        type=kind,
+        resource_name=name,
+        workload_name=raw.get("display_name") or name,
+        user=str(owner.get("creator_name") or "unknown").strip().lower() or "unknown",
+        console_url=sdk._workload_console_url(
+            cluster, kind, resource_id=raw.get("id"), resource_name=name
+        ),
+        status=state,
+        stage=stage,
+        priority=sdk._resource_priority(raw),
+        create_time=created.isoformat() if created else None,
+        resource_create_time=created.isoformat() if created else None,
+        start_time=sdk._iso_time(status.get("start_time")),
+        queue_age_seconds=max(0, (now - created).total_seconds())
+        if created and state == "PENDING"
+        else None,
+        queue_transition_time=sdk._iso_time(status.get("update_time")),
+        requested_gpu=requested,
+        total_gpu=allocated,
+        waiting_gpu=gap if waiting else 0,
+        total_cpu=shapes[0][1]["cpu"]
+        if kind == "aid" and state == "RUNNING"
+        else sdk._resource_total(places, "cpu"),
+        total_memory_gib=shapes[0][1]["memory_gib"]
+        if kind == "aid" and state == "RUNNING"
+        else sdk._resource_total(places, "memory_gib"),
+        resource_basis="attributed" if places else "requested",
+        placements=places,
+        gpus=[],
+        worker_phases=dict(Counter(w.get("phase", "UNKNOWN") for w in workers)),
+    )
+
+
+def scoped(raw, qid, name):
+    candidates = set()
+    spec = raw.get("spec") or {}
+    for part in [
+        raw,
+        spec,
+        spec.get("vc_job"),
+        spec.get("cluster"),
+        *(
+            (raw.get(key) or {}).get("workload_properties")
+            for key in ("current_properties", "properties")
+        ),
+    ]:
+        if not isinstance(part, dict):
+            continue
+        for key in ("queue_id", "queue"):
+            val = part.get(key)
+            if isinstance(val, dict):
+                val = val.get("id") or val.get("name")
+            if val:
+                candidates.add(val)
+    match = candidates.intersection({qid, name})
+    if not candidates or (match and candidates - {qid, name}):
+        return None
+    return bool(match)
+
+
+class ElasticCollector:
+    def __init__(self, cluster, queue, cluster_name):
+        self.cluster, self.queue, self.cluster_name = cluster, queue, cluster_name
+        self.gateway = ClusterxGateway(cluster)
+        self.history = {}
+        self.history_time = None
+        self.window = None
+
+    def get_realtime_log(self, resource_name, worker, lines):
+        return self.gateway.realtime_log(resource_name, worker, lines)
+
+    def collect(
+        self,
+        *,
+        telemetry_minutes=5,
+        historical_window_hours=24,
+        historical_refresh_minutes=5,
+        deadline_seconds=90,
+    ):
+        started = time.monotonic()
+        now = datetime.now(timezone.utc)
+        cluster = self.cluster
+        client = cluster.client
+        qid = cluster._get_queue_id(self.queue)
+
+        def read(name, fn):
+            if time.monotonic() - started > deadline_seconds:
+                raise TimeoutError("elastic collection deadline exceeded")
+            return self.gateway._call(name, fn)
+
+        props = read("queue", lambda: client._make_management_request("GET", qid))[
+            "properties"
+        ]
+        resources = quota(props)
+        records, warnings = {}, []
+        complete = True
+        for state in ("PENDING", "RUNNING"):
+
+            def jobs(token):
+                return read(
+                    "jobs",
+                    lambda: sdk._list_training_jobs_page(cluster, qid, state, token),
+                )
+
+            for raw in pages(jobs, "training_jobs"):
+                if scoped(raw, qid, self.queue) is not True:
+                    complete = False
+                    continue
+                records[raw["uid"]] = (raw, "trainingJob", state)
+            for kind, prefix in (("aid", "/aid/v1"), ("air", "/air/data/v1")):
+                rows, ok = read(
+                    kind,
+                    lambda: sdk._workspace_resource_lifecycle(
+                        cluster,
+                        api_prefix=prefix,
+                        resource_name=kind + "s",
+                        state=state,
+                    ),
+                )
+                complete &= ok
+                for raw in rows:
+                    match = scoped(raw, qid, self.queue)
+                    if match is None or not raw.get("uid"):
+                        complete = False
+                    elif match:
+                        records[raw["uid"]] = (raw, kind, state)
+
+        def assemble(entry):
+            raw, kind, state = entry
+            workers = []
+            if kind == "trainingJob":
+
+                def fetch(token):
+                    return read(
+                        "workers",
+                        lambda: client.list_training_job_workers(
+                            raw["name"],
+                            page_size=100,
+                            **({"page_token": token} if token else {}),
+                        ),
+                    )
+
+                workers = list(pages(fetch, "workers"))
+            return normalize(cluster, raw, kind, state, now, workers)
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            rows = list(pool.map(assemble, records.values()))
+        by_id = {w["workload_uid"]: w for w in rows}
+        assigned = sum(w["total_gpu"] for w in rows)
+        if resources["DEVICE"]["allocated"] != assigned:
+            complete = False
+            warnings.append(
+                f"队列已分配 {resources['DEVICE']['allocated']} 卡，任务明细可归属 {assigned} 卡。"
+            )
+        if any(
+            w["requested_gpu"] is None
+            or w["user"] == "unknown"
+            or (w["status"] == "RUNNING" and w["requested_gpu"] > w["total_gpu"])
+            for w in rows
+        ):
+            complete = False
+        if not complete:
+            warnings.append("任务归属或资源明细不完整，暂停跨组协调提醒。")
+        try:
+            series = self.gateway.query_gpu_telemetry(
+                self.queue, self.cluster_name, telemetry_minutes
+            )
+            telemetry = True
+        except Exception:
+            series, telemetry = [], False
+            warnings.append("GPU 遥测暂不可用")
+        host_map = {}
+        observed = defaultdict(set)
+        for item in series:
+            m = item.get("metric", {})
+            uid = m.get("label_resource_compute_sensecore_cn_workload_uid")
+            host, pod = m.get("Hostname"), m.get("exported_pod") or m.get("pod")
+            if uid and host and pod:
+                observed[uid].add((host, pod))
+        for w in rows:
+            hosts = observed[w["workload_uid"]]
+            if w["type"] == "aid" and w["status"] == "RUNNING" and len(hosts) == 1:
+                host, pod = next(iter(hosts))
+                w["placements"] = [
+                    dict(
+                        node=host,
+                        pod=pod,
+                        phase="RUNNING",
+                        gpu=w["total_gpu"],
+                        cpu=w["total_cpu"],
+                        memory_gib=w["total_memory_gib"],
+                    )
+                ]
+                host_map.setdefault(host, host)
+                w["placements"][0]["node"] = host_map[host]
+            else:
+                for p in w["placements"]:
+                    host = sdk._node_hostname(p["host_ip"])
+                    if host:
+                        host_map.setdefault(host, p["node"])
+                        p["node"] = host_map[host]
+        warnings.extend(sdk._attach_telemetry(by_id, series, host_map))
+        if (
+            not self.history_time
+            or self.window != historical_window_hours
+            or (now - self.history_time).total_seconds()
+            >= historical_refresh_minutes * 60
+        ):
+            try:
+                self.history = self.gateway.query_workload_history(
+                    self.queue, self.cluster_name, historical_window_hours
+                )
+                self.history_time, self.window = now, historical_window_hours
+            except Exception:
+                self.history, self.history_time = {}, None
+                warnings.append("历史数据暂不可用，低利用率判断已暂停。")
+        for uid, w in by_id.items():
+            values = self.history.get(uid, {})
+            w["historical_telemetry"] = dict(
+                values,
+                window_hours=historical_window_hours,
+                fetched_at=self.history_time.isoformat() if self.history_time else None,
+                collection_status="available" if values else "unavailable",
+            )
+        return dict(
+            schema_version=3,
+            queue_mode="elastic",
+            cluster=self.cluster_name,
+            queue=self.queue,
+            snapshot_id=uuid4().hex,
+            generated_at=now.isoformat(),
+            nodes=[],
+            warnings=warnings,
+            resources=resources,
+            pending_complete=complete,
+            workloads=rows,
+            pending_workloads=[],
+            telemetry_available=telemetry,
+            telemetry_window_minutes=telemetry_minutes,
+            historical_telemetry_status="available"
+            if self.history_time
+            else "unavailable",
+        )

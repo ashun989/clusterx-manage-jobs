@@ -14,7 +14,7 @@ current versions are recorded in the component `VERSION` files.
   after the Client. It does not contain executable CLI source files.
 
 The examples run a single monitor instance with process-local snapshots,
-planner coordination and sessions. Keep the listener on a trusted internal
+aggregate SQLite history and mailbox sessions. Keep the listener on a trusted internal
 network (or put an authenticated reverse proxy in front of it) and restrict
 the firewall to approved operators. The realtime log endpoint remains
 anonymous by design for this release.
@@ -51,6 +51,26 @@ copy it to `/etc/systemd/system/`, then run `systemctl daemon-reload` and
 `systemctl enable --now clusterx-monitor`. The full Dockerfile performs the
 static asset build as part of the image build; use `Dockerfile.api` for an
 API-only image.
+
+## Elastic queue migration
+
+Use a dedicated mode-0600 profile for the target elastic GPU queue. Store the
+new group file separately, remove fixed node lists and turn node allocation off.
+Set `PT_MONITOR_GROUP_CONFIG` to that file. The PT supervisor uses a fresh
+`elastic-history.sqlite3` under `PT_MONITOR_STATE`. Keep the old database
+for prior queue reports. Use a separate state directory when changing queues.
+
+Before restart, back up subscriptions with SQLite backup, retain the existing
+key and set `origin` to the browser URL including its DNAT port. Set
+`PT_MONITOR_ALLOWED_HOST` to the hostname or IP alone. The bind port is the
+internal service port. Existing subscriptions remain scoped to their original
+queue and UID. Recreated jobs require new follows.
+
+Check `/healthz`, `/readyz`, and the subscription capabilities endpoint
+through the actual browser origin. Compare reported queue allocations with the
+sum of group allocations and review visibility gaps. Confirm the mail worker
+holds the singleton lock. The supervisor restarts child processes within a
+running development machine. Its sessions must be relaunched after host loss.
 
 ## PT development-host notifications
 

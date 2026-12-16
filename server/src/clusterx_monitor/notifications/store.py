@@ -266,7 +266,9 @@ class Store:
                 signals = snapshot_signals(task, snapshot, policy, at, pending)
                 phase = None
                 if task["type"] == TRAINING:
-                    if not pending:
+                    if task.get("status") == "PENDING" and task.get("stage") == "STARTING":
+                        phase = None
+                    elif not pending:
                         phase = "RUNNING"
                     elif snapshot.get("pending_complete"):
                         phase = "PENDING"

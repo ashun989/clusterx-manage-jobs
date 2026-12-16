@@ -17,10 +17,10 @@ case "$mode" in
     cmd=("$python" -m clusterx_monitor.cli serve
       --clusterx-config "$cluster_config"
       --policy-config "$project/config/resource-policy.local.json"
-      --group-config "$project/config/groups.local.yaml"
+      --group-config "${PT_MONITOR_GROUP_CONFIG:-$project/config/groups.local.yaml}"
       --auth-config "$project/config/admin.local.yaml"
       --audit-log "$project/config/admin-audit.local.jsonl"
-      --history-db "$state/history.sqlite3"
+      --history-db "$state/elastic-history.sqlite3"
       --host "${PT_MONITOR_HOST:-0.0.0.0}" --port "${PT_MONITOR_PORT:-8765}"
       --allowed-host "${PT_MONITOR_ALLOWED_HOST:?browser-facing hostname or IP}"
       --static-dir "$release/web" --notifications-dir "$private")

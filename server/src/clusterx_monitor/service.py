@@ -30,6 +30,7 @@ import yaml
 from . import __version__
 from .auth import AdminAuth, AdminSession, SESSION_COOKIE
 from .collector import ClusterCollector
+from .elastic import ElasticCollector
 from .models import GroupConfig, NodeAllocationConfig, PlanRequest
 from .node_allocation_planner import MODEL_VERSION as NODE_ALLOCATION_MODEL_VERSION
 from .node_allocation_planner import solve_node_allocation_plans
@@ -81,7 +82,7 @@ class StructuredGroupsRequest(BaseModel):
 
 class MonitorRuntime:
     def __init__(
-        self, collector: ClusterCollector, policy: PolicyManager, *,
+        self, collector: ClusterCollector | ElasticCollector, policy: PolicyManager, *,
         history_db: str | Path | None = None, history_retention_days: int = 30,
         history_max_points: int = 100_000, history_max_db_mib: int = 256,
     ) -> None:
@@ -126,7 +127,9 @@ class MonitorRuntime:
         }
 
     def _apply_policy(self, raw: dict[str, Any], policy=None) -> dict[str, Any]:
-        snapshot = apply_policy(raw, policy or self.policy.policy)
+        from .sharing import evaluate
+        evaluate_snapshot = evaluate if raw.get("queue_mode") == "elastic" else apply_policy
+        snapshot = evaluate_snapshot(raw, policy or self.policy.policy)
         config_error = self.policy.error
         snapshot["policy_config"] = {
             "valid": config_error is None,
@@ -339,7 +342,7 @@ class NodeAllocationPlanRequest(BaseModel):
 
 class SnapshotResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
-    schema_version: Literal[2]
+    schema_version: Literal[2, 3]
     snapshot_id: str
     generated_at: str
 
@@ -631,6 +634,8 @@ def create_app(
     ) -> dict[str, Any]:
         snapshot = snapshot_or_404()
         rows = list(snapshot.get("workloads") or [])
+        if snapshot.get("queue_mode") == "elastic":
+            rows.extend(snapshot["pending_workloads"])
         return {"snapshot_id": snapshot["snapshot_id"], "offset": offset, "limit": limit,
                 "total": len(rows), "workloads": rows[offset:offset + limit]}
 
@@ -640,6 +645,8 @@ def create_app(
     ) -> dict[str, Any]:
         """Return public node access information for an explicitly named user."""
         snapshot = snapshot_or_404()
+        if snapshot.get("queue_mode") == "elastic":
+            raise HTTPException(410, "Fixed node assignments and planning are unavailable on elastic queues")
         allocation = snapshot.get("node_allocation") or {
             "enabled": False, "access_scope": "all",
         }
@@ -741,7 +748,17 @@ def create_app(
 
     @app.get("/api/v1/policy")
     async def policy() -> dict[str, Any]:
-        return runtime.policy.public_status(known_users=known_policy_users())
+        result = runtime.policy.public_status(known_users=known_policy_users())
+        if isinstance(runtime.collector, ElasticCollector):
+            result["queue_mode"] = "elastic"
+            result["evaluation_behavior"] = {
+                "gpu_quota": "Soft GPU targets allow sharing. Only unmet demand from other groups triggers coordination.",
+                "default_group": "Remainder uses queue GPU quota after explicit targets, floored at zero.",
+                "node_allocation": "No fixed node assignments or placement recommendations.",
+            }
+            result["status_definitions"] = {"burst": "Sharing", "coordinate": "Coordination requested", "unknown": "Incomplete evidence", "compliant": "Within target"}
+            result.pop("rule_catalog", None)
+        return result
 
     async def require_auth(request: Request) -> AdminSession:
         if auth is None:
@@ -929,6 +946,15 @@ def create_app(
             # them on the request loop: returning Pydantic/YAML objects from
             # the Python 3.14 thread helper can leave the request future
             # unresolved after the worker has finished.
+            if kind == "groups" and isinstance(runtime.collector, ElasticCollector):
+                groups = yaml.safe_load(payload.text) or {}
+                if not isinstance(groups, dict) or not isinstance(groups.get("groups"), dict):
+                    raise ValueError("分组配置格式错误")
+                assignment = groups.get("node_allocation", {})
+                if not isinstance(assignment, dict) or assignment.get("enabled") or any(
+                    not isinstance(g, dict) or g.get("nodes") for g in groups["groups"].values()
+                ):
+                    raise ValueError("弹性队列不支持固定节点划分")
             runtime.policy.update_config(
                 kind, payload.text, payload.revision, actor=session.username,
             )
@@ -988,6 +1014,8 @@ def create_app(
             raise HTTPException(status_code=404, detail="snapshot is not retained")
         if not runtime.policy.configured:
             raise HTTPException(status_code=503, detail="monitor policy is not configured")
+        if snapshot.get("queue_mode") == "elastic":
+            raise HTTPException(410, "Fixed node assignments and planning are unavailable on elastic queues")
         current_groups_revision = runtime.policy.admin_config()["groups"]["revision"]
         if not hmac.compare_digest(payload.groups_revision, current_groups_revision):
             raise HTTPException(status_code=409, detail="group configuration changed after it was loaded")
@@ -1099,6 +1127,8 @@ def create_app(
         snapshot = runtime.snapshots.get(request.snapshot_id)
         if snapshot is None:
             raise HTTPException(status_code=404, detail="snapshot is not retained")
+        if snapshot.get("queue_mode") == "elastic":
+            raise HTTPException(410, "Fixed node assignments and planning are unavailable on elastic queues")
         allocation_enabled = bool((snapshot.get("node_allocation") or {}).get("enabled"))
         if not allocation_enabled and (
             request.filters.candidate_node_scope != "all"
@@ -1161,6 +1191,13 @@ def create_app(
         @app.get("/", include_in_schema=False)
         async def index() -> FileResponse:
             return FileResponse(index_file)
+
+        @app.get("/config.js", include_in_schema=False)
+        async def web_config():
+            config = root / "config.js"
+            if config.is_file() and not config.is_symlink():
+                return FileResponse(config, media_type="application/javascript", headers={"Cache-Control":"no-store"})
+            return Response("", media_type="application/javascript")
 
         @app.get("/clusterx-icon.svg", include_in_schema=False)
         async def clusterx_icon():

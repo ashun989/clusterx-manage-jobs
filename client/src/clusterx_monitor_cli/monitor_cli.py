@@ -126,7 +126,7 @@ def _select_view(snapshot: dict[str, Any], command: str, args: argparse.Namespac
             "generated_at": snapshot["generated_at"],
             "cluster": snapshot["cluster"], "queue": snapshot["queue"],
             "capacity": snapshot.get("capacity"),
-            "planning_profile": snapshot.get("planning_profile"),
+            "queue_mode": snapshot.get("queue_mode"), "resources": snapshot.get("resources"),
             "pending_pressure": snapshot.get("pending_pressure"),
             "telemetry": snapshot.get("telemetry"),
             "telemetry_status": snapshot.get("telemetry_status"),
@@ -197,7 +197,7 @@ def _render_table(payload: Any, *, no_color: bool = False) -> str:
             return "No matching rows.\n"
         preferred = [
             "user", "group", "node", "hostname", "host_ip", "workload_name", "type", "classification",
-            "priority", "status", "policy_status", "gpu_quota", "cpu_quota", "memory_quota_gib",
+            "priority", "status", "stage", "requested_gpu", "waiting_gpu", "extra_gpu", "coordinate_with", "policy_status", "gpu_quota", "cpu_quota", "memory_quota_gib",
             "pending_pressure",
             "allocated_gpu", "allocated_cpu", "allocated_memory_gib", "total_gpu",
             "total_cpu", "total_memory_gib",
