@@ -239,8 +239,24 @@ export function Drawer({
                       (t.runtime_estimated ? "约 " : "") +
                       fmt(t.runtime_hours, " 小时"),
                     排队时长: duration(t.queue_age_seconds),
-                    CPU: fmt(t.total_cpu, " 核"),
-                    内存: fmt(t.total_memory_gib, " GiB"),
+                    "申请 CPU": fmt(t.requested_cpu, " 核"),
+                    申请内存: fmt(t.requested_memory_gib, " GiB"),
+                    ...(t.resource_basis === "attributed"
+                      ? {
+                          "已分配 CPU": fmt(t.total_cpu, " 核"),
+                          已分配内存: fmt(t.total_memory_gib, " GiB"),
+                        }
+                      : {}),
+                    ...(t.type === "air"
+                      ? {
+                          副本数: fmt(t.replicas),
+                          每副本实例: fmt(t.replica_size),
+                          "每副本 GPU":
+                            t.replicas && t.requested_gpu != null
+                              ? fmt(t.requested_gpu / t.replicas, " 卡")
+                              : "—",
+                        }
+                      : {}),
                     ...(t.cpu_spot
                       ? {}
                       : {

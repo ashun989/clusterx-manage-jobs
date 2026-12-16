@@ -6,7 +6,7 @@ import { SubscriptionsProvider, useSubscriptions } from "./Subscriptions";
 import { useMonitorData } from "./useMonitorData";
 import { Account, Members } from "./features/Members";
 import { Metrics, Overview } from "./features/Overview";
-import { Tasks, SpotSummary } from "./features/Tasks";
+import { Tasks } from "./features/Tasks";
 import { type Jump, warning, demo } from "./types";
 import { DeveloperContact, ReleaseNotes } from "./features/BoardInfo";
 import "./styles.css";
@@ -103,7 +103,7 @@ function Board() {
                 }
               >
                 <Bell size={16} />
-                我的关注
+                通知中心
               </button>
             )}
             <button
@@ -130,7 +130,10 @@ function Board() {
           <div>
             <h1>{tabs[page as keyof typeof tabs]}</h1>
             <small>
-              {d?.queue ?? "PT 弹性队列"} {demo ? "· 演示数据" : ""}
+              {page === "overview"
+                ? "训练、推理与开发机资源"
+                : "P 弹性队列 · CPU 闲时队列"}{" "}
+              {demo ? "· 演示数据" : ""}
             </small>
           </div>
           {d && (
@@ -175,7 +178,6 @@ function Board() {
             {page === "overview" && (
               <>
                 <Metrics d={d} jump={jump} />
-                <SpotSummary d={d} jump={jump} />
                 <Account
                   d={d}
                   {...props}
@@ -188,7 +190,7 @@ function Board() {
                 <Overview d={d} jump={jump} dark={dark} />
               </>
             )}
-            {(page === "overview" || page === "tasks") && (
+            {page === "tasks" && (
               <Tasks d={d} f={f} me={me} jump={jump} active={active} />
             )}
             {page === "members" && (

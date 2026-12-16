@@ -59,7 +59,8 @@ class Store:
         private_file(self.folder, self.path.name)
         with closing(self.connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
-            db.executescript("""
+            from .account import DDL
+            db.executescript(DDL + """
                 CREATE TABLE IF NOT EXISTS challenge (
                     id TEXT PRIMARY KEY, email TEXT NOT NULL, source TEXT NOT NULL,
                     created REAL NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0);
@@ -199,6 +200,7 @@ class Store:
 
     @staticmethod
     def preferences(db, identifier, rules, now):
+        db.execute("DELETE FROM auto_follow WHERE subscription=?",(identifier,))
         existing = {row[0] for row in db.execute("SELECT rule FROM preference WHERE subscription=?", (identifier,))}
         for rule in existing.difference(rules):
             db.execute("DELETE FROM preference WHERE subscription=? AND rule=?", (identifier, rule))
@@ -226,7 +228,11 @@ class Store:
                                "queue_minutes": next((int(r.rsplit(".", 1)[1]) for r in rules if r.startswith("queue.wait.")), 60)})
             return result
 
-    def remove(self, db, identifier):
+    def remove(self, db, identifier, *, skip=True):
+        if skip:
+            db.execute("""INSERT OR IGNORE INTO watch_skip SELECT s.email,t.cluster,t.queue,t.kind,t.uid
+                FROM subscription s JOIN target t ON t.id=s.target JOIN account_watch a
+                ON a.email=s.email AND a.cluster=t.cluster AND a.queue=t.queue WHERE s.id=?""",(identifier,))
         db.execute("DELETE FROM subscription WHERE id=?", (identifier,))
         db.execute("UPDATE delivery SET state='cancelled',updated=? WHERE ref=? AND state='pending'",
                    (self.clock(), identifier))
@@ -253,6 +259,8 @@ class Store:
         allowance = 2 * policy.refresh_seconds
         if at is None or not 0 <= now - at <= allowance:
             return
+        from .account import sync
+        sync(self,snapshot)
         with self.transaction(write=False) as db:
             targets = {(r["kind"], r["uid"]): r["id"] for r in db.execute("""SELECT t.* FROM target t
                 WHERE t.cluster=? AND t.queue=? AND (t.state IS NULL OR t.state NOT IN ('COMPLETED','FAILED','TERMINATED'))

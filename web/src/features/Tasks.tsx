@@ -18,6 +18,7 @@ import {
   pct,
   fmt,
 } from "../types";
+import { FollowActions, useSubscriptions, isFollowed } from "../Subscriptions";
 import { WaitBadge } from "./Pool";
 import { Options } from "./Members";
 export function Stage({ stage }: { stage: Task["stage"] }) {
@@ -32,43 +33,18 @@ const kinds: Record<string, string> = {
 export function taskKind(t: Task) {
   return kinds[t.cpu_spot ? "spot" : t.type] ?? t.type;
 }
-export function SpotSummary({ d, jump }: { d: Dashboard; jump: Jump }) {
-  const tasks = d.tasks.filter((t) => t.cpu_spot);
-  if (!tasks.length) return null;
-  const running = tasks.filter((t) => t.stage === "RUNNING");
-  const sum = (key: "total_cpu" | "total_memory_gib") =>
-    running.some((t) => t[key] == null)
-      ? null
-      : running.reduce((n, t) => n + (t[key] ?? 0), 0);
-  const issues = running.filter((t) => t.resource_violation).length;
-  return (
-    <button
-      className="spot-summary"
-      onClick={() => jump({ view: "tasks", kind: "spot" })}
-    >
-      <b>CPU 闲时开发机</b>
-      <span>
-        运行 {running.length} 台
-        {tasks.length > running.length &&
-          ` · 排队 ${tasks.length - running.length} 台`}
-      </span>
-      <span>
-        运行申请量 {fmt(sum("total_cpu"), " 核")} ·{" "}
-        {fmt(sum("total_memory_gib"), " GiB")}
-      </span>
-      {issues > 0 && <span className="spot-limit">{issues} 台超限</span>}
-      <small>单独统计，不占 P 队列配额　查看明细 →</small>
-    </button>
-  );
-}
 export function matches(t: Task, f: Record<string, string>) {
   return (
-    (!f.kind || (f.kind === "spot" ? t.cpu_spot : f.kind === t.type)) &&
+    (!f.fleet || t.queue_key === f.fleet) &&
+    (!f.kind ||
+      f.kind === "following" ||
+      (f.kind === "spot" ? t.cpu_spot : f.kind === t.type)) &&
     (!f.user || f.user === t.user) &&
     (!f.group || f.group === t.group) &&
     (!f.stage ||
       f.stage === t.stage ||
       (f.stage === "issues" && t.issues.length > 0) ||
+      (f.stage === "limits" && t.limit_violation) ||
       (f.stage === "gpu_queue" &&
         !t.cpu_spot &&
         ["WAITING", "PARTIAL"].includes(t.stage)) ||
@@ -168,6 +144,63 @@ const cols: ColumnDef<Task>[] = [
     cell: ({ row }) => fmt(row.original.telemetry.gpu_power_avg_w, " W"),
   },
 ];
+const specCols: ColumnDef<Task>[] = [
+  { header: "队列", accessorFn: (t) => (t.cpu_spot ? "CPU 闲时" : "P 弹性") },
+  {
+    header: "申请 CPU",
+    accessorKey: "requested_cpu",
+    cell: ({ row }) => fmt(row.original.requested_cpu, " 核"),
+  },
+  {
+    header: "申请内存",
+    accessorKey: "requested_memory_gib",
+    cell: ({ row }) => fmt(row.original.requested_memory_gib, " GiB"),
+  },
+];
+const replica: ColumnDef<Task> = {
+  header: "副本",
+  accessorKey: "replicas",
+  cell: ({ row: { original: t } }) => (
+    <>
+      {fmt(t.replicas)}
+      <small>
+        {t.replicas && t.requested_gpu != null
+          ? fmt(t.requested_gpu / t.replicas, " 卡/副本")
+          : "—"}
+      </small>
+    </>
+  ),
+};
+const instances: ColumnDef<Task> = {
+  header: "实例",
+  accessorKey: "instances",
+  cell: ({ row }) => fmt(row.original.instances),
+};
+const controls: ColumnDef<Task> = {
+  id: "follow",
+  header: () => <span>关注 / 通知</span>,
+  enableSorting: false,
+  cell: ({ row }) => <FollowActions workload={row.original} compact />,
+};
+function columns(kind: string | undefined, enabled: boolean) {
+  const visible =
+    kind === "spot"
+      ? [...cols.slice(0, 2), ...specCols.slice(1), cols[4], cols[5]]
+      : kind === "aid"
+        ? [...cols.slice(0, 3), ...specCols, cols[4], cols[5]]
+        : kind === "air"
+          ? [
+              ...cols.slice(0, 3),
+              replica,
+              ...specCols.slice(1),
+              cols[4],
+              cols[6],
+            ]
+          : kind === "trainingJob"
+            ? [...cols.slice(0, 3), instances, ...cols.slice(3)]
+            : cols;
+  return enabled ? [...visible, controls] : visible;
+}
 export function Tasks({
   d,
   f,
@@ -183,21 +216,40 @@ export function Tasks({
 }) {
   const [sorting, set] = useState<SortingState>([]);
   const own = d.users.find((u) => u.user === me);
-  const { user, group, stage, kind, q } = f;
+  const { user, group, stage, kind, q, fleet } = f;
+  const subs = useSubscriptions();
+  const visibleColumns = useMemo(
+    () => columns(kind, Boolean(subs?.enabled)),
+    [kind, subs?.enabled],
+  );
+  const following = subs?.following;
+  const follows = (t: Task) => !!following && isFollowed(following, t);
+  const facets = [
+    ["", "全部任务"],
+    ["trainingJob", "训练任务"],
+    ["air", "推理部署"],
+    ["aid", "开发机"],
+    ["spot", "闲时开发机"],
+    ...(subs?.enabled ? [["following", "我的关注"]] : []),
+  ];
   const data = useMemo(
     () =>
       d.tasks
-        .filter((t) => matches(t, { user, group, stage, kind, q }))
+        .filter(
+          (t) =>
+            matches(t, { user, group, stage, kind, q, fleet }) &&
+            (kind !== "following" || follows(t)),
+        )
         .sort(
           (a, b) =>
             (b.waiting_gpu ?? 0) - (a.waiting_gpu ?? 0) ||
             b.total_gpu - a.total_gpu,
         ),
-    [d, user, group, stage, kind, q],
+    [d, user, group, stage, kind, q, fleet, following],
   );
   const table = useReactTable({
     data,
-    columns: cols,
+    columns: visibleColumns,
     state: { sorting },
     onSortingChange: set,
     getCoreRowModel: getCoreRowModel(),
@@ -217,13 +269,34 @@ export function Tasks({
   const items = virtual.getVirtualItems();
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
-  }, [user, group, stage, kind, q, sorting]);
+  }, [user, group, stage, kind, q, fleet, sorting]);
   const update = (x: Record<string, string>) => jump({ ...f, ...x }, true);
   const limits = items.length
     ? [items[0].index, items.at(-1)!.index + 1]
     : [0, rows.length > 80 ? 22 : rows.length];
   return (
     <section className="panel tasks">
+      <div className="kind-tabs" aria-label="任务类型">
+        {facets.map(([k, label]) => (
+          <button
+            key={k}
+            aria-pressed={(kind ?? "") === k}
+            onClick={() => {
+              set([]);
+              jump({ view: "tasks", kind: k });
+            }}
+          >
+            {label}
+            <b>
+              {
+                d.tasks.filter((t) =>
+                  k === "following" ? follows(t) : matches(t, { kind: k }),
+                ).length
+              }
+            </b>
+          </button>
+        ))}
+      </div>
       <div className="tools">
         <h2>
           任务列表{" "}
@@ -247,7 +320,7 @@ export function Tasks({
               disabled={(i === 1 || i === 2) && !own}
               aria-pressed={
                 !![
-                  !user && !group && !stage && !kind && !q,
+                  !user && !group && !stage && !fleet && !q,
                   user && me === user,
                   group && own?.group === group,
                   stage === "queue",
@@ -257,6 +330,7 @@ export function Tasks({
               onClick={() =>
                 jump({
                   view: f.view ?? "",
+                  kind,
                   ...(params as Record<string, string>),
                 })
               }
@@ -278,15 +352,15 @@ export function Tasks({
           />
         </label>
         <select
-          aria-label="按类型筛选"
-          value={kind ?? ""}
-          onChange={(e) => update({ kind: e.target.value })}
+          aria-label="筛选队列"
+          value={fleet ?? ""}
+          onChange={(e) =>
+            update({ fleet: e.target.value, kind: "", stage: "" })
+          }
         >
-          <option value="">全部类型</option>
-          <option value="trainingJob">训练</option>
-          <option value="aid">全部开发机</option>
-          <option value="spot">闲时开发机</option>
-          <option value="air">推理部署</option>
+          <option value="">全部队列</option>
+          <option value="elastic">P 弹性队列</option>
+          <option value="spot">CPU 闲时队列</option>
         </select>
         <select
           aria-label="按组筛选"
@@ -319,9 +393,10 @@ export function Tasks({
           ))}
           <option value="queue">全部排队</option>
           <option value="gpu_queue">P 队列排队</option>
+          <option value="limits">资源或时长超限</option>
           <option value="issues">异常</option>
         </select>
-        {(q || user || group || stage || kind) && (
+        {(q || user || group || stage || kind || fleet) && (
           <button
             className="plain"
             onClick={() => jump({ view: f.view ?? "" })}
@@ -353,13 +428,17 @@ export function Tasks({
                           : "none"
                     }
                   >
-                    <button
-                      className="plain"
-                      onClick={h.column.getToggleSortingHandler()}
-                    >
-                      {flexRender(h.column.columnDef.header, h.getContext())}
-                      <Icon size={12} />
-                    </button>
+                    {!h.column.getCanSort() ? (
+                      flexRender(h.column.columnDef.header, h.getContext())
+                    ) : (
+                      <button
+                        className="plain"
+                        onClick={h.column.getToggleSortingHandler()}
+                      >
+                        {flexRender(h.column.columnDef.header, h.getContext())}
+                        <Icon size={12} />
+                      </button>
+                    )}
                   </th>
                 );
               })}
@@ -382,7 +461,16 @@ export function Tasks({
           </tbody>
         </table>
       </div>
-      {!rows.length && <p className="empty">当前范围没有任务</p>}
+      {!rows.length &&
+        (kind === "following" && subs?.enabled && !subs.email ? (
+          <p className="empty">
+            <button onClick={() => subs.open({ view: "login" })}>
+              验证邮箱查看关注
+            </button>
+          </p>
+        ) : (
+          <p className="empty">当前范围没有任务</p>
+        ))}
     </section>
   );
 }

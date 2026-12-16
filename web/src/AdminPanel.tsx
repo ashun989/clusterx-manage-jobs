@@ -104,13 +104,18 @@ const guidedSections: Array<{ title: string; fields: GuidedField[] }> = [
     { path: "development.max_instances_per_user", label: "每用户开发机数量上限", unit: "个", min: 1, max: 1000 },
     { path: "development.one_gpu_max_runtime_hours", label: "1 GPU 开发机最长运行时间", unit: "小时", min: 0, max: 8760, step: 0.1 },
   ] },
-  { title: "训练与调度画像", fields: [
+  { title: "推理部署（留空关闭相应检查）", fields: [
+    {path:"inference.cpu_per_gpu",label:"每 GPU CPU 上限",unit:"CPU",min:0.1,max:1024,step:0.1,nullable:true},
+    {path:"inference.memory_gib_per_gpu",label:"每 GPU 内存上限",unit:"GiB",min:0.1,max:16384,step:0.1,nullable:true},
+    {path:"inference.compute_threshold_pct",label:"算力低活跃阈值",unit:"%",min:0,max:100,step:0.1,nullable:true},
+    {path:"inference.memory_threshold_pct",label:"显存低活跃阈值",unit:"%",min:0,max:100,step:0.1,nullable:true},
+    {path:"inference.power_threshold_pct",label:"功耗低活跃阈值",unit:"%",min:0,max:100,step:0.1,nullable:true},
+  ] },
+  { title: "训练限制", fields: [
     { path: "training.cpu_per_gpu", label: "训练每 GPU CPU 上限", unit: "CPU", min: 0.1, max: 1024, step: 0.1 },
     { path: "training.memory_gib_per_gpu", label: "训练每 GPU 内存上限", unit: "GiB", min: 0.1, max: 16384, step: 0.1 },
     { path: "training.zero_gpu_max_cpu_per_node", label: "0 GPU 训练 CPU 上限", unit: "CPU/节点", min: 0.1, max: 4096, step: 0.1 },
     { path: "training.zero_gpu_max_memory_gib_per_node", label: "0 GPU 训练内存上限", unit: "GiB/节点", min: 0.1, max: 65536, step: 0.1 },
-    { path: "planning.default_cpu_per_gpu", label: "调度默认 CPU/GPU", unit: "CPU", min: 0.1, max: 1024, step: 0.1 },
-    { path: "planning.default_memory_gib_per_gpu", label: "调度默认内存/GPU", unit: "GiB", min: 0.1, max: 16384, step: 0.1 },
   ] },
   { title: "低利用率规则", fields: [
     { path: "low_utilization.gpu_power_limit_w", label: "每卡功率上限（计算基准）", unit: "W", min: 0.1, max: Infinity, step: 0.1, defaultValue: 400 },
@@ -481,7 +486,7 @@ export function AdminPanel({ close, onConfigured, elastic=true }: { elastic?:boo
         <section><div className="admin-section-heading"><div><h3>资源策略</h3><small>常用参数可视化编辑；高级模式仍提供完整 JSON。</small></div><div className="segmented"><button type="button" className={resourceMode === "guided" ? "active" : ""} onClick={() => setResourceMode("guided")}>常用设置</button><button type="button" className={resourceMode === "source" ? "active" : ""} onClick={() => setResourceMode("source")}>JSON 源码</button></div></div>
           {resourceEditor.parse_error && <p className="admin-error">{resourceEditor.parse_error}</p>}
           {!parsedResource && <p className="admin-error">JSON 无法解析，请切换到源码模式修复。</p>}
-          <div className="guided-config" hidden={resourceMode !== "guided"}>{parsedResource && guidedSections.map((section) => <fieldset key={section.title}><legend>{section.title}</legend><div>{section.fields.filter(field=>!elastic||!field.path.startsWith("planning.")).map((field) => <label key={field.path}><span>{field.label}</span><span className="number-input"><input type="number" min={field.min} max={Number.isFinite(field.max) ? field.max : undefined} step={field.step ?? 1} value={String(readPath(parsedResource, field.path) ?? field.defaultValue ?? "")} onChange={(event) => updateGuided(field, event.target.value)} /><em>{field.unit}</em></span></label>)}</div></fieldset>)}</div>
+          <div className="guided-config" hidden={resourceMode !== "guided"}>{parsedResource && guidedSections.map((section) => <fieldset key={section.title}><legend>{section.title}</legend><div>{section.fields.map((field) => <label key={field.path}><span>{field.label}</span><span className="number-input"><input type="number" min={field.min} max={Number.isFinite(field.max) ? field.max : undefined} step={field.step ?? 1} value={String(readPath(parsedResource, field.path) ?? field.defaultValue ?? "")} onChange={(event) => updateGuided(field, event.target.value)} /><em>{field.unit}</em></span></label>)}</div></fieldset>)}</div>
           {parsedResource && <p aria-label="功率阈值换算">{powerThreshold == null
             ? "功率判定已关闭"
             : `功率阈值：${Number(powerThreshold)}% × ${powerLimit} W = ${powerWatts} W/卡`}</p>}

@@ -1,7 +1,7 @@
 # Clusterx Manage Jobs with Monitor
 
 本项目为 PT/SSP 集群提供两部分能力：通过 Codex Skill 安全管理 Clusterx
-训练任务，以及通过 Monitor 只读观察一个配置 queue 的资源、任务和节点状态。
+训练任务，以及通过 Monitor 只读观察 PT 弹性队列与同一工作区的 CPU 闲时开发机。
 Monitor 不创建、停止或修改 Clusterx 任务；任务生命周期仍由 Clusterx wrapper
 负责。
 
@@ -41,19 +41,19 @@ Server、Web、Client 和 Skill 各自维护自己的 `VERSION` 文件；组件 
 
 ## 项目边界
 
-- Server 当前只服务 Clusterx 配置选定的一个 queue。
+- Server 以配置的 PT 弹性队列为主，单独统计同工作区的 CPU 闲时开发机。
 - Monitor 只读观察和分析资源与任务；任务生命周期由 Clusterx wrapper 负责。
 - 真实 Clusterx 配置、管理员配置、私有分组和本地策略属于本机部署数据，不得提交。
 
 队列额度、共享提醒和 CLI 使用方法请以 [Server](server/README.md)、[Client](client/README.md)、
 [Web](web/README.md) 及 [Skill](skills/clusterx-manage-jobs/SKILL.md) 文档为准。
 
-## 弹性队列
+## PT 双队列看板
 
-Monitor 4 面向单个 PT 弹性队列。使用资源总览、任务中心、成员与分组、历史分析四个页面。
-历史分析支持队列、组和成员的 GPU 卡时与利用率趋势，可按时间范围导出 CSV。
+Monitor 5 将 P 弹性队列和 CPU 闲时队列分开计量。总览中的开发机台数按闲时队列剩余 CPU 和内存、0 GPU 单机上限估算，实际调度由平台决定。
+历史分析支持队列、组和成员的资源用量、排队、超限与开发机台时，标注实际覆盖时间，可导出 CSV。新指标从 v5 开始采样，原有 GPU 排名保留。
 旧版 reserved 队列实现保留在 Git 标签 `pt-reserved-v2.3.0`。
-首页可按组、成员、任务状态或实际落点查询。
+任务中心可按队列、任务类型、组、成员、状态或实际落点查询。通知中心支持手动关注，或验证邮箱后选择一个账号自动关注。
 “我的用量”默认列出各组配置的全部成员和当前有任务的未分组账号。空闲成员也能查看组内用量和软配额余量。
 点击组名查看成员明细，可切换到“仅活跃成员”。选择账号会在本机记住偏好。点击任务可查看每卡指标、实例和日志，或通过邮箱关注任务。
 管理员可编辑分组成员与 GPU 软配额。其他组有持续的未满足需求时才提示超额组协调。

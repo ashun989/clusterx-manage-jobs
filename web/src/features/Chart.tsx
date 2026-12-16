@@ -3,11 +3,23 @@ import { init, use } from "echarts/core";
 import { LineChart } from "echarts/charts";
 import { GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
-import { type Point } from "../types";
+
 use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 export type Metric = "gpu" | "util" | "power" | "waiting";
+type Quantity =
+  | Metric
+  | "cpu"
+  | "memory"
+  | "machines"
+  | "violations"
+  | "queued";
 export const metricNames = {
   gpu: "已分配 GPU",
+  cpu: "CPU",
+  memory: "内存",
+  machines: "开发机",
+  violations: "超限任务",
+  queued: "排队任务",
   util: "算力利用率",
   power: "总功耗",
   waiting: "待分配 GPU",
@@ -17,8 +29,8 @@ export default function Chart({
   metric,
   dark,
 }: {
-  points: Point[];
-  metric: Metric;
+  points: ({ ts: number } & Partial<Record<Quantity, number | null>>)[];
+  metric: Quantity;
   dark: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -43,7 +55,17 @@ export default function Chart({
           : metric === "waiting"
             ? "#de8a32"
             : "#8465db";
-    const unit = metric === "util" ? "%" : metric === "power" ? " W" : " 卡";
+    const unit = {
+      gpu: " 卡",
+      waiting: " 卡",
+      util: "%",
+      power: " W",
+      cpu: " 核",
+      memory: " GiB",
+      machines: " 台",
+      violations: " 项",
+      queued: " 项",
+    }[metric];
     const ink = dark ? "#9eb1c6" : "#75849a";
     chart.current?.setOption(
       {

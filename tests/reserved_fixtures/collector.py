@@ -8,10 +8,10 @@ import time
 from typing import Any, Iterable
 from uuid import uuid4
 
-from .models import SCHEMA_VERSION
+from clusterx_monitor.models import SCHEMA_VERSION
 
 
-from .clusterx import (
+from clusterx_monitor.clusterx import (
     GPU_COMPUTE_UTIL as GPU_COMPUTE_UTIL,
     GPU_MEMORY_UTIL as GPU_MEMORY_UTIL,
     GPU_POWER as GPU_POWER,

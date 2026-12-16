@@ -7,7 +7,7 @@ optionally serve a built Web directory.
 
 ## Elastic inventory
 
-The production collector requires an ELASTIC GPU queue. The v3 snapshot
+The production collector requires an ELASTIC GPU queue. The v5 snapshot
 combines queue quotas, TrainingJob workers, queue-scoped AID/AIR inventory
 and workload UID telemetry. AID container addresses do not identify hosts.
 A single unambiguous telemetry match is required to display an AID placement.
@@ -16,7 +16,13 @@ The same workspace's CPU-only SPOT development machines on cluster-cpu
 appear in the inventory with `cpu_spot=true`. Only matching workspace paths
 and CPU queues in the same region are eligible. Instance counts include
 running development machines on both queues. CPU SPOT tasks are excluded
-from GPU wait checks, quota pressure and historical queue activity totals.
+from GPU wait checks, quota pressure and GPU ranking activity totals.
+The dashboard returns separate `queues.elastic` and `queues.spot` balances.
+The SPOT quota must match one CPU queue in the workspace. Missing or ambiguous
+metadata leaves the balance and the estimated machine count null.
+The estimate uses both resource balances and the zero-GPU development limits.
+Inference CPU, memory and activity thresholds are optional under `inference`.
+They default to off.
 The AIR LWS request sums container resources across all replicas, counting
 the leader once per group. Running service totals use the requested shape,
 which may differ from actual allocation while scaling.
@@ -25,8 +31,7 @@ Read `capacity.total_gpu`, `allocated_gpu`, and `remaining_gpu` as quota
 counters. The optional `capacity.pool` comes from the cluster linked by the
 configured queue. The collector checks the cluster identity, reads the node
 count and paginates the cluster node summaries once per poll. It matches the
-queue's single machine type and discards all node identifiers. It never
-requests sibling queues or external jobs. A missing, incomplete or inconsistent
+queue's single machine type and discards all node identifiers. The shared pool view exposes only aggregate counts. A missing, incomplete or inconsistent
 inventory yields null without interrupting queue data. The optional read has
 an eight-second budget across all pages.
 
@@ -132,8 +137,13 @@ for Docker and systemd templates.
 
 - `/api/v1/events`: snapshot update stream.
 
-The service is intentionally scoped to one queue. It does not merge or expose
-other queue inventories.
+- `GET /api/v1/resource-usage` uses the same time and scope parameters as
+  analytics. Use `fleet=elastic` with `kind=all|trainingJob|aid|air`, or
+  `fleet=spot` with `kind=all|aid`. Values are sampled allocations and requested
+  shapes for running development and inference workloads. Waiting time is the
+  observed age of pending requests, weighted by duration, across samples.
+  Coverage excludes incomplete queue samples, absent members and gaps beyond
+  two polling intervals. New counters begin at the first v5 sample.
 
 ## Build and test
 
@@ -159,6 +169,7 @@ independent 30-day mailbox session. All routes below are under
 | `GET /capabilities` | Whether following is exposed, the applicable stable event codes and allowed queue thresholds. |
 | `POST /challenge` | Queues an email code and returns `challenge_id`. It expires after 10 minutes and permits five verification attempts. |
 | `POST /verify` | Accepts `challenge_id`, `code` and optional `target: {kind, uid}`. Sets the email session and follows the optional target with defaults. |
+| `GET /account`, `PUT /account` | Read or replace the verified mailbox's optional rule for a visible account. An empty account disables it. Explicit task changes and cancellations take precedence. |
 | `GET /session`, `POST /logout` | Read the masked address and the CSRF token, or close this browser session. Existing subscriptions continue. |
 | `GET /` (base path) | List the current mailbox's subscriptions and preferences. |
 | `GET /{kind}/{uid}`, `PUT /{kind}/{uid}`, `DELETE /{kind}/{uid}` | Read its summary, follow or update, or cancel. An empty PUT body uses the preset for a new follow and preserves existing preferences. An explicit body replaces preferences. |
@@ -192,7 +203,7 @@ Run the simulated HTTP, mail, lifecycle and privacy example with
 SQLite data, fake mailbox addresses and simulated SMTP. See the deployment guide
 for running the background worker in simulation mode.
 
-## V4 data flow
+## V5 data flow
 
 The PT process uses `clusterx.py` for SDK calls, `elastic.py` for inventory,
 `rules.py` and `sharing.py` for policy, `runtime.py` for refresh, and

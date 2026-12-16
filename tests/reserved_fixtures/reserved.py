@@ -8,10 +8,10 @@ import math
 from typing import Any, Iterable
 
 
-from .models import PolicyConfig
+from clusterx_monitor.models import PolicyConfig
 
 
-from .rules import (
+from clusterx_monitor.rules import (
     _finding as _finding,
     _set_finding_facets as _set_finding_facets,
     _status_from_findings as _status_from_findings,
@@ -24,7 +24,7 @@ from .rules import (
     _workload_limits as _workload_limits,
 )
 
-from .policy import SNAPSHOT_SCHEMA_VERSION
+from clusterx_monitor.policy import SNAPSHOT_SCHEMA_VERSION
 def _annotate_placement_context(
     workload: dict[str, Any], node_owners: dict[str, str], allocation_enabled: bool,
 ) -> None:

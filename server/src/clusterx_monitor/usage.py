@@ -6,9 +6,12 @@ import math
 from datetime import datetime, timezone
 from typing import Literal
 from pydantic import BaseModel
+from . import resource_history
 
 Scope = Literal["queue", "group", "user"]
-DDL = """
+DDL = (
+    resource_history.DDL
+    + """
 CREATE TABLE IF NOT EXISTS pt_samples (
  id TEXT PRIMARY KEY REFERENCES history_points(snapshot_id) ON DELETE CASCADE,
  interval_s INTEGER NOT NULL, complete INTEGER NOT NULL
@@ -25,6 +28,7 @@ CREATE TABLE IF NOT EXISTS pt_events (
 CREATE INDEX IF NOT EXISTS pt_event_uid ON pt_events(uid,ts);
 CREATE INDEX IF NOT EXISTS pt_event_ts ON pt_events(ts);
 """
+)
 
 
 class Point(BaseModel):
@@ -100,7 +104,13 @@ def sample(snapshot):
         j["workload_id"]: (j["stage"], j["total_gpu"], j.get("waiting_gpu"))
         for j in jobs
     }
-    return snapshot.get("interval_s", 60), complete, rows, events
+    return (
+        snapshot.get("interval_s", 60),
+        complete,
+        rows,
+        events,
+        resource_history.sample(snapshot, jobs),
+    )
 
 
 def persist(db, sid, ts, data, previous):
@@ -116,7 +126,11 @@ def persist(db, sid, ts, data, previous):
                 ).fetchone()
             )
         }
-    interval, complete, rows, events = data
+    interval, complete, rows, events, resources = data
+    db.execute(
+        "INSERT INTO resource_samples VALUES(?,?,?,?,?,?)",
+        (sid, ts, interval, *resources),
+    )
     db.execute("INSERT INTO pt_samples VALUES(?,?,?)", (sid, interval, complete))
     db.executemany(
         "INSERT INTO pt_usage VALUES(?,?,?,?,?,?,?,?,?,?)",

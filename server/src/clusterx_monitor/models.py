@@ -35,6 +35,14 @@ class TrainingConfig(FrozenModel):
     zero_gpu_max_memory_gib_per_node: float = Field(default=240, gt=0, le=65536)
 
 
+class InferenceConfig(FrozenModel):
+    cpu_per_gpu: float | None = Field(default=None,gt=0,le=1024)
+    memory_gib_per_gpu: float | None = Field(default=None,gt=0,le=16384)
+    compute_threshold_pct: float | None = Field(default=None,ge=0,le=100)
+    memory_threshold_pct: float | None = Field(default=None,ge=0,le=100)
+    power_threshold_pct: float | None = Field(default=None,ge=0,le=100)
+
+
 class PlanningConfig(FrozenModel):
     default_cpu_per_gpu: float = Field(default=14, gt=0, le=1024)
     default_memory_gib_per_gpu: float = Field(default=120, gt=0, le=16384)
@@ -95,6 +103,7 @@ class PolicyConfig(FrozenModel):
     pending_pressure: PendingPressureConfig = PendingPressureConfig()
     development: DevelopmentConfig = DevelopmentConfig()
     training: TrainingConfig = TrainingConfig()
+    inference: InferenceConfig = InferenceConfig()
     planning: PlanningConfig = PlanningConfig()
     low_utilization: LowUtilizationConfig = LowUtilizationConfig()
     node_allocation: NodeAllocationConfig = NodeAllocationConfig()
@@ -146,3 +155,13 @@ class PolicyConfig(FrozenModel):
         if self.groups["default"].members:
             raise ValueError("default group members are derived and must be empty")
         return self
+
+def activity_policy(policy,kind):
+    if kind!="air":
+        return policy.low_utilization
+    cfg=policy.inference
+    return policy.low_utilization.model_copy(update=dict(
+        gpu_compute_threshold_pct=cfg.compute_threshold_pct,
+        gpu_memory_threshold_pct=cfg.memory_threshold_pct,
+        gpu_power_threshold_pct=cfg.power_threshold_pct,
+    ))

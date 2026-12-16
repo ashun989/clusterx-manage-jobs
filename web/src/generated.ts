@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/resource-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resource Usage */
+        get: operations["resource_usage_api_v1_resource_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics": {
         parameters: {
             query?: never;
@@ -71,6 +88,34 @@ export interface components {
             message: string;
             /** Code */
             code?: string | null;
+        };
+        /** Balance */
+        Balance: {
+            /** Total */
+            total: number;
+            /** Allocated */
+            allocated: number;
+            /** Remaining */
+            remaining: number;
+        };
+        /** Breakdown */
+        Breakdown: {
+            /** Training Gpu */
+            training_gpu: number;
+            /** Inference Gpu */
+            inference_gpu: number;
+            /** Development Gpu */
+            development_gpu: number;
+            /** Machines */
+            machines: number;
+            /** Spot Cpu */
+            spot_cpu: number | null;
+            /** Spot Memory */
+            spot_memory: number | null;
+            /** Waiting */
+            waiting: number;
+            /** Violations */
+            violations: number;
         };
         /** Capacity */
         Capacity: {
@@ -121,6 +166,7 @@ export interface components {
         };
         /** Dashboard */
         Dashboard: {
+            queues: components["schemas"]["Queues"];
             /** Snapshot Id */
             snapshot_id: string;
             /** Generated At */
@@ -150,6 +196,30 @@ export interface components {
         };
         /** Detail */
         Detail: {
+            /**
+             * Instances
+             * @default 0
+             */
+            instances: number;
+            /**
+             * Queue Key
+             * @default elastic
+             * @enum {string}
+             */
+            queue_key: "elastic" | "spot";
+            /** Requested Cpu */
+            requested_cpu?: number | null;
+            /** Requested Memory Gib */
+            requested_memory_gib?: number | null;
+            /**
+             * Resource Basis
+             * @default requested
+             */
+            resource_basis: string;
+            /** Replicas */
+            replicas?: number | null;
+            /** Replica Size */
+            replica_size?: number | null;
             /** Workload Id */
             workload_id: string;
             /** Workload Uid */
@@ -195,6 +265,8 @@ export interface components {
             nodes: string[];
             /** Issues */
             issues: string[];
+            /** Limit Violation */
+            limit_violation: boolean;
             /** Resource Violation */
             resource_violation: boolean;
             wait_check?: components["schemas"]["WaitCheck"] | null;
@@ -233,6 +305,7 @@ export interface components {
         };
         /** Group */
         Group: {
+            usage: components["schemas"]["Breakdown"];
             /** Group */
             group: string;
             /** Members */
@@ -258,6 +331,7 @@ export interface components {
         };
         /** Member */
         Member: {
+            usage: components["schemas"]["Breakdown"];
             /** Group */
             group: string;
             /** User */
@@ -340,6 +414,35 @@ export interface components {
             /** Quota Remaining Gpu */
             quota_remaining_gpu: number | null;
         };
+        /** Queue */
+        Queue: {
+            /** Cluster */
+            cluster: string;
+            /** Name */
+            name: string | null;
+            cpu: components["schemas"]["Balance"] | null;
+            memory: components["schemas"]["Balance"] | null;
+            gpu: components["schemas"]["Balance"] | null;
+            /** Running */
+            running: number;
+            /** Waiting */
+            waiting: number;
+            /** Violations */
+            violations: number;
+            /** Complete */
+            complete: boolean;
+            /** Standard Cpu */
+            standard_cpu?: number | null;
+            /** Standard Memory */
+            standard_memory?: number | null;
+            /** Fits */
+            fits?: number | null;
+        };
+        /** Queues */
+        Queues: {
+            elastic: components["schemas"]["Queue"];
+            spot: components["schemas"]["Queue"];
+        };
         /** Report */
         Report: {
             /** Points */
@@ -364,6 +467,54 @@ export interface components {
             /** Wait Distribution */
             wait_distribution: number[];
         };
+        /** ResourcePoint */
+        ResourcePoint: {
+            /** Ts */
+            ts: number;
+            /** Cpu */
+            cpu: number | null;
+            /** Memory */
+            memory: number | null;
+            /** Machines */
+            machines: number | null;
+            /** Violations */
+            violations: number | null;
+            /** Queued */
+            queued: number | null;
+            /** Gpu */
+            gpu: number | null;
+            /** Util */
+            util: number | null;
+        };
+        /** ResourceReport */
+        ResourceReport: {
+            /** Points */
+            points: components["schemas"]["ResourcePoint"][];
+            /** First */
+            first: number | null;
+            /** Since */
+            since: number | null;
+            /** Covered Seconds */
+            covered_seconds: number;
+            /** Hours */
+            hours: {
+                [key: string]: number;
+            };
+            /** Average */
+            average: {
+                [key: string]: number | null;
+            };
+            /** Peak */
+            peak: {
+                [key: string]: number;
+            };
+            /** Max Wait */
+            max_wait: number | null;
+            /** Mean Wait */
+            mean_wait: number | null;
+            /** Partial Samples */
+            partial_samples: number;
+        };
         /** Summary */
         Summary: {
             /** Name */
@@ -379,6 +530,30 @@ export interface components {
         };
         /** Task */
         Task: {
+            /**
+             * Instances
+             * @default 0
+             */
+            instances: number;
+            /**
+             * Queue Key
+             * @default elastic
+             * @enum {string}
+             */
+            queue_key: "elastic" | "spot";
+            /** Requested Cpu */
+            requested_cpu?: number | null;
+            /** Requested Memory Gib */
+            requested_memory_gib?: number | null;
+            /**
+             * Resource Basis
+             * @default requested
+             */
+            resource_basis: string;
+            /** Replicas */
+            replicas?: number | null;
+            /** Replica Size */
+            replica_size?: number | null;
             /** Workload Id */
             workload_id: string;
             /** Workload Uid */
@@ -424,6 +599,8 @@ export interface components {
             nodes: string[];
             /** Issues */
             issues: string[];
+            /** Limit Violation */
+            limit_violation: boolean;
             /** Resource Violation */
             resource_violation: boolean;
             wait_check?: components["schemas"]["WaitCheck"] | null;
@@ -500,6 +677,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Detail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resource_usage_api_v1_resource_usage_get: {
+        parameters: {
+            query: {
+                start: number;
+                end: number;
+                scope?: "queue" | "group" | "user";
+                name?: string;
+                fleet?: "elastic" | "spot";
+                kind?: "all" | "trainingJob" | "aid" | "air";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceReport"];
                 };
             };
             /** @description Validation Error */

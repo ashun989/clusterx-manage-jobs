@@ -17,9 +17,14 @@ The overview shows recent GPU assignments. Historical analysis includes 7-day,
 and the selected object's chart series. Subgroup history starts with v4.
 Task links use the UID of the current task. Logs are fetched only on request.
 
-The CPU spot tile counts running and waiting development instances separately.
-Select it to filter the task list. The running CPU and memory totals are
-requests. The task type filter also includes inference deployments and all
+The two overview cards use separate platform quota counters. The CPU spot
+estimate divides the remaining CPU and memory by the respective zero-GPU
+limits and rounds the lower value down. Select 查看开发机 for job requests.
+Resource history starts at v5 deployment. The chart and CSV show actual
+coverage. The GPU ranking uses the existing history.
+The notification center can auto-follow a selected account after mailbox
+verification. This is opt-in, with a maximum of 100 follows per mailbox.
+Only events enabled for that workload type can produce mail. The task type filter also includes inference deployments and all
 development instances. Following a task and enabling mail are distinct states.
 
 The shared-pool tile shows unallocated GPUs on eligible nodes of the same
@@ -68,7 +73,7 @@ same origin using one or more `--allowed-origin` options.
 
 ## Build
 
-Run `npm ci` and `npm run build`. Serve `dist` with the v4 service on the same
+Run `npm ci` and `npm run build`. Serve `dist` with the v5 service on the same
 origin for cookie-based verification and subscriptions.
 
 ## Development

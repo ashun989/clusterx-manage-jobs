@@ -4,78 +4,157 @@ import { Cpu, Layers3, Hourglass, Activity, ChevronRight } from "lucide-react";
 import { PoolMetric, PoolInfo } from "./Pool";
 import { Attention } from "./Attention";
 import { api } from "../api";
-import { type Dashboard, type Point, type Jump, pct, when } from "../types";
+import {
+  type Dashboard,
+  type Point,
+  type Jump,
+  fmt,
+  pct,
+  when,
+} from "../types";
 const Chart = lazy(() => import("./Chart"));
 type Props = { d: Dashboard; jump: Jump };
+function ResourceLine({
+  label,
+  unit,
+  value,
+}: {
+  label: string;
+  unit: string;
+  value: Dashboard["queues"]["elastic"]["cpu"];
+}) {
+  const percent = value?.total ? (100 * value.allocated) / value.total : null;
+  return (
+    <div className="resource-row">
+      <div className="between">
+        <b>{label}</b>
+        <span>
+          {value ? (
+            <>
+              <strong>{fmt(value.allocated)}</strong> / {fmt(value.total)}{" "}
+              {unit}
+            </>
+          ) : (
+            "配额暂不可用"
+          )}
+        </span>
+      </div>
+      <div className="bar" aria-hidden="true">
+        <i style={{ width: Math.min(percent ?? 0, 100) + "%" }} />
+      </div>
+      <small className="between">
+        <span>{pct(percent)}</span>
+        <span>剩余 {fmt(value?.remaining, " " + unit)}</span>
+      </small>
+    </div>
+  );
+}
+
 export function Metrics({ d, jump }: Props) {
   const [open, show] = useState(false);
-  const c = d.capacity,
-    m = d.telemetry;
-  const count = d.tasks.filter(
-    (t) => !t.cpu_spot && (t.stage === "WAITING" || t.stage === "PARTIAL"),
-  ).length;
+  const { elastic: p, spot: s } = d.queues;
   return (
     <>
-      <div className="metrics">
-        <button onClick={() => jump({ view: "tasks" })}>
-          <span>
-            <Cpu />
-            已分配 GPU
-          </span>
-          <strong>
-            {c.allocated_gpu}
-            <small> / {c.total_gpu} 卡</small>
-          </strong>
-          <small>
-            占队列配额 {pct((c.allocated_gpu / Math.max(1, c.total_gpu)) * 100)}
-          </small>
-          <i
-            style={{
-              width:
-                Math.min(
-                  100,
-                  (c.allocated_gpu / Math.max(1, c.total_gpu)) * 100,
-                ) + "%",
-            }}
-          />
-        </button>
-        <button onClick={() => jump({ view: "members" })}>
-          <span>
-            <Layers3 />
-            本队列剩余配额
-          </span>
-          <strong>
-            {c.remaining_gpu}
-            <small> 卡</small>
-          </strong>
-          <small>分组用量与软配额</small>
-        </button>
-        <PoolMetric c={c} open={open} toggle={() => show((v) => !v)} />
-        <button onClick={() => jump({ view: "tasks", stage: "gpu_queue" })}>
-          <span>
-            <Hourglass />
-            等待分配
-          </span>
-          <strong>
-            {d.pending_complete ? c.waiting_gpu : "—"}
-            <small> 卡</small>
-          </strong>
-          <small>
-            {d.pending_complete ? count + " 个任务等待资源" : "资源明细待核实"}
-          </small>
-        </button>
-        <button onClick={() => jump({ view: "history" })}>
-          <span>
-            <Activity />
-            平均算力利用率
-          </span>
-          <strong>{pct(m.gpu_compute_util_avg_pct)}</strong>
-          <small>
-            算力覆盖 {m.compute_reported_gpu_count} / {c.attributed_gpu} 卡
-          </small>
-        </button>
+      <div className="queue-deck">
+        <section className="panel queue-card primary">
+          <header>
+            <span>
+              <Layers3 size={18} />
+            </span>
+            <h2>P 弹性队列</h2>
+            <button
+              className="plain"
+              onClick={() => jump({ view: "tasks", fleet: "elastic" })}
+            >
+              查看任务 <ChevronRight size={15} />
+            </button>
+          </header>
+          <div className="resource-grid">
+            <ResourceLine label="GPU" value={p.gpu} unit="卡" />
+            <ResourceLine label="CPU" value={p.cpu} unit="核" />
+            <ResourceLine label="内存" value={p.memory} unit="GiB" />
+          </div>
+          <div className="queue-foot">
+            <PoolMetric
+              c={d.capacity}
+              open={open}
+              toggle={() => show((v) => !v)}
+            />
+            <button onClick={() => jump({ view: "tasks", stage: "gpu_queue" })}>
+              <span>
+                <Hourglass size={14} />
+                排队
+              </span>
+              <strong>{p.complete ? fmt(p.waiting, " 项") : "待核实"}</strong>
+              <small>
+                等待 {p.complete ? fmt(d.capacity.waiting_gpu, " 卡") : "—"}
+              </small>
+            </button>
+            <button onClick={() => jump({ view: "history" })}>
+              <span>
+                <Activity size={14} />
+                平均算力
+              </span>
+              <strong>{pct(d.telemetry.gpu_compute_util_avg_pct)}</strong>
+              <small>
+                覆盖 {d.telemetry.compute_reported_gpu_count} /{" "}
+                {d.capacity.attributed_gpu} 卡
+              </small>
+            </button>
+          </div>
+        </section>
+        <section className="panel queue-card secondary">
+          <header>
+            <span>
+              <Cpu size={18} />
+            </span>
+            <h2>CPU 闲时队列</h2>
+            <button
+              className="plain"
+              onClick={() => jump({ view: "tasks", kind: "spot" })}
+            >
+              查看开发机 <ChevronRight size={15} />
+            </button>
+          </header>
+          <div className="resource-grid">
+            <ResourceLine label="CPU" value={s.cpu} unit="核" />
+            <ResourceLine label="内存" value={s.memory} unit="GiB" />
+          </div>
+          <div className="queue-foot">
+            <button onClick={() => jump({ view: "tasks", kind: "spot" })}>
+              <span>开发机</span>
+              <strong>{s.complete ? fmt(s.running, " 台") : "待核实"}</strong>
+              <small>
+                {s.complete ? fmt(s.waiting, " 台排队") : "采集不完整"}
+              </small>
+            </button>
+            <button
+              onClick={() =>
+                jump({ view: "tasks", kind: "spot", stage: "limits" })
+              }
+            >
+              <span>资源超限</span>
+              <strong className={s.violations ? "warn-value" : ""}>
+                {s.complete ? fmt(s.violations, " 台") : "—"}
+              </strong>
+              <small>查看异常</small>
+            </button>
+            <button
+              onClick={() => jump({ view: "history", fleet: "spot" })}
+              title="按当前剩余配额和单机上限估算，不保证可立即启动"
+            >
+              <span>配额可容纳</span>
+              <strong>
+                {s.fits == null ? "未知" : "约 " + fmt(s.fits, " 台")}
+              </strong>
+              <small>
+                按 {fmt(s.standard_cpu)} 核 / {fmt(s.standard_memory)} GiB
+              </small>
+            </button>
+          </div>
+        </section>
       </div>
-      <PoolInfo c={c} open={open} />
+      <PoolInfo c={d.capacity} open={open} />
     </>
   );
 }

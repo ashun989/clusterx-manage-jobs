@@ -28,7 +28,7 @@ RULES = {
     "gpu.compute": Rule("GPU 算力持续低活跃"),
     "gpu.memory": Rule("GPU 显存持续低活跃"),
     "gpu.power": Rule("GPU 功率持续低活跃"),
-    "policy.resources": Rule("资源配置超限", (TRAINING, "aid")),
+    "policy.resources": Rule("资源配置超限", (TRAINING, "aid","air")),
     "placement.outside_owned_pool": Rule("跨组节点占用"),
     "placement.quota_borrowed": Rule("借用组配额"),
     "runtime.near_limit": Rule("接近单卡开发机运行时限", ("aid",)),
@@ -102,7 +102,8 @@ def snapshot_signals(task, snapshot, policy, observed, pending):
 
     history = task.get("historical_telemetry") or {}
     coverage = task.get("telemetry") or {}
-    cfg = policy.low_utilization
+    from ..models import activity_policy
+    cfg = activity_policy(policy,kind)
     fetched = epoch(history.get("fetched_at"))
     expected = task.get("total_gpu") or 0
     if not (snapshot.get("telemetry_available") and expected and fetched

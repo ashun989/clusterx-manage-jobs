@@ -67,6 +67,7 @@ class NotificationTests(unittest.TestCase):
         runtime = MonitorRuntime(SimpleNamespace(cluster_name="c", queue="q"), SimpleNamespace(configured=True, policy=policy()))
         runtime.notifications = store
         sample = raw_snapshot()
+        sample["users"] = [{"user":"a"}]
         sample["workloads"] = [{**sample["workloads"][0], **workload()}]
         runtime.snapshots.publish(sample)
         try:
@@ -95,6 +96,15 @@ class NotificationTests(unittest.TestCase):
             assert other.get(API + "/trainingJob/first").status_code == 404
             assert client.put(API + "/trainingJob/first", headers=ORIGIN, json={"events": []}).status_code == 403
             headers = {**ORIGIN, "X-CSRF-Token": verified.json()["csrf"]}
+            capabilities = client.get(API + "/capabilities").json()["events"]
+            assert "air" not in next(c for c in capabilities if c["code"] == "gpu.compute")["configured_kinds"]
+            watch = API + "/account"
+            assert client.get(watch).json() == {"watch": None, "members": ["a"]}
+            assert client.put(watch, headers=ORIGIN, json={"account": "a", "events": []}).status_code == 403
+            assert client.put(watch, headers=headers, json={"account": "absent", "events": []}).status_code == 422
+            assert client.put(watch, headers=headers, json={"account": "a", "events": ["job.failed"]}).json()["watch"]["account"] == "a"
+            assert other.get(watch).json()["watch"] is None
+            assert client.put(watch, headers=headers, json={"account": "", "events": []}).json()["watch"] is None
             assert client.put(API + "/trainingJob/first", headers=headers, json={"events": ["queue.wait"], "queue_minutes": 30}).json()["queue_minutes"] == 30
             assert client.put(API + "/trainingJob/first", headers=headers, json={"events": ["gpu.typo"]}).status_code == 422
             with store.transaction(write=False) as db:

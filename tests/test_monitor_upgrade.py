@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 import unittest
 
-from clusterx_monitor.collector import (
+from reserved_fixtures.collector import (
     _list_queue_nodes,
     _list_node_pods,
     _list_training_jobs_page,

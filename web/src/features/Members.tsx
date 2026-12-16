@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Users, ChevronRight } from "lucide-react";
-import { type Dashboard, pct, type Jump } from "../types";
+import { type Dashboard, pct, fmt, type Jump } from "../types";
 type People = {
   d: Dashboard;
   me: string;
@@ -98,6 +98,37 @@ export function Account({
           >
             查看本组 <ChevronRight size={14} />
           </button>
+          <div className="mine-details">
+            <span>
+              训练 {user.usage.training_gpu} 卡　推理 {user.usage.inference_gpu}{" "}
+              卡　开发机 {user.usage.machines} 台
+            </span>
+            <span>
+              闲时申请 {fmt(user.usage.spot_cpu, " 核")} /{" "}
+              {fmt(user.usage.spot_memory, " GiB")}
+            </span>
+            <button
+              className="plain"
+              onClick={() => jump({ view: "tasks", user: me, stage: "queue" })}
+            >
+              排队 {user.usage.waiting}
+            </button>
+            <button
+              className="plain"
+              onClick={() => jump({ view: "tasks", user: me, stage: "limits" })}
+            >
+              超限 {user.usage.violations}
+            </button>
+            {["24h", "7d"].map((range) => (
+              <button
+                className="plain"
+                key={range}
+                onClick={() => jump({ view: "history", user: me, range })}
+              >
+                近 {range} 用量
+              </button>
+            ))}
+          </div>
         </>
       ) : (
         <small>
@@ -182,6 +213,11 @@ export function Members({
                     "成员",
                     "任务",
                     "使用 GPU",
+                    "训练",
+                    "推理",
+                    "开发机",
+                    "闲时 CPU",
+                    "闲时内存",
                     "等待 GPU",
                     "算力利用率",
                     "",
@@ -206,6 +242,13 @@ export function Members({
                         (d.pending_complete ? "暂无任务" : "待核实")}
                     </td>
                     <td>{u.allocated_gpu} 卡</td>
+                    <td>{u.usage.training_gpu} 卡</td>
+                    <td>{u.usage.inference_gpu} 卡</td>
+                    <td>
+                      {u.usage.machines} 台 · {u.usage.development_gpu} 卡
+                    </td>
+                    <td>{fmt(u.usage.spot_cpu, " 核")}</td>
+                    <td>{fmt(u.usage.spot_memory, " GiB")}</td>
                     <td>{d.pending_complete ? u.waiting_gpu : "—"}</td>
                     <td>{pct(u.telemetry.gpu_compute_util_avg_pct)}</td>
                     <td>

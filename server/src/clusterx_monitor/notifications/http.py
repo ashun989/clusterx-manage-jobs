@@ -30,6 +30,10 @@ class Preferences(BaseModel):
         return [key_for(code, self.queue_minutes) for code in self.events]
 
 
+class Watch(Preferences):
+    account: str = Field(max_length=128)
+
+
 class Challenge(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -68,6 +72,7 @@ class Capability(BaseModel):
     label: str
     kinds: list[str]
     configured: bool
+    configured_kinds: list[str]
 
 
 class Capabilities(BaseModel):
@@ -128,12 +133,26 @@ def router(store, runtime):
     def capabilities(request: Request):
         policy = runtime.policy.policy if runtime.policy.configured else None
         enabled = exposed(request)
-        return {"enabled": enabled, "queue_minutes": QUEUE_MINUTES, "events": [
-            {"code": code, "label": rule.label, "kinds": rule.kinds,
-             "configured": bool(code != "gpu.power" or policy and policy.low_utilization.gpu_power_threshold_pct is not None)
-             and bool(not code.startswith("placement.") or policy and policy.node_allocation.enabled)}
-            for code, rule in RULES.items() if not code.startswith("placement.")
-        ] if enabled else []}
+        from ..models import activity_policy
+
+        def configured(code,kind):
+            if not policy:
+                return False
+            if code.startswith("gpu."):
+                metric = code.split(".")[1]
+                return getattr(activity_policy(policy,kind), f"gpu_{metric}_threshold_pct") is not None
+            if code=="policy.resources" and kind=="air":
+                return policy.inference.cpu_per_gpu is not None or policy.inference.memory_gib_per_gpu is not None
+            return True
+
+        events=[]
+        if enabled:
+            for code,rule in RULES.items():
+                if code.startswith("placement."):
+                    continue
+                kinds=[kind for kind in rule.kinds if configured(code,kind)]
+                events.append(dict(code=code,label=rule.label,kinds=rule.kinds,configured=bool(kinds),configured_kinds=kinds))
+        return {"enabled":enabled,"queue_minutes":QUEUE_MINUTES,"events":events}
 
     @routes.post("/challenge", status_code=202)
     def challenge(payload: Challenge, request: Request) -> dict[str, str]:
@@ -186,6 +205,24 @@ def router(store, runtime):
     def follows(request: Request):
         _, email = guard(request)
         return store.follows(email, scope)
+
+    @routes.get("/account",dependencies=authenticated)
+    def account_info(request: Request):
+        from .account import settings
+        _,email=guard(request)
+        snap=runtime.snapshots.latest() or {}
+        return {"watch":settings(store,email,scope),"members":[u["user"] for u in snap.get("users",[]) if u["user"]!="unknown"]}
+
+    @routes.put("/account",dependencies=authenticated,openapi_extra=csrf_header)
+    def save_account(request: Request,payload:Watch):
+        from .account import save
+        _,email=guard(request,write=True)
+        if payload.account and payload.account not in account_info(request)["members"]:
+            raise HTTPException(422,"请选择当前工作区的账号。")
+        if any(e not in RULES or e.startswith("placement.") for e in payload.events):
+            raise HTTPException(422,"不支持的提醒")
+        save(store,email,scope,payload)
+        return account_info(request)
 
     @routes.post("/unsubscribe")
     def unsubscribe(payload: Unsubscribe, request: Request) -> dict[str, bool]:

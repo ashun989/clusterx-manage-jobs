@@ -11,6 +11,7 @@ from uuid import uuid4
 from . import clusterx as sdk
 from .gateway import ClusterxGateway, GatewayTimeouts
 from .capacity import cluster_inventory, outstanding
+from .queues import read_spot
 from .workspace import cpu_spot, lws_shapes
 
 
@@ -49,7 +50,7 @@ def pages(fetch, field):
 def quota(properties):
     if properties.get("type") != "ELASTIC":
         raise RuntimeError(
-            "Monitor 3 requires an ELASTIC queue. Check the configured queue."
+            "PT Monitor requires an ELASTIC queue. Check the configured queue."
         )
     resources = {}
     for item in properties.get("quota") or []:
@@ -175,6 +176,17 @@ def normalize(cluster, raw, kind, state, now, workers=(), *, spot=False):
         if created and state == "PENDING"
         else None,
         queue_transition_time=sdk._iso_time(status.get("update_time")),
+        queue_key="spot" if spot else "elastic",
+        requested_cpu=requested_total("cpu"),
+        requested_memory_gib=requested_total("memory_gib"),
+        replicas=(spec.get("lws") or {}).get("replicas", spec.get("replicas"))
+        if kind == "air"
+        else None,
+        replica_size=((spec.get("lws") or {}).get("leader_worker_template") or {}).get(
+            "size"
+        )
+        if kind == "air"
+        else None,
         requested_gpu=requested,
         total_gpu=allocated,
         waiting_gpu=gap if waiting else 0,
@@ -269,6 +281,8 @@ class ElasticCollector:
         ]
         resources = quota(props)
         records, warnings = {}, []
+        spot_ids = set()
+        spot_complete = True
         complete = True
         for state in ("PENDING", "RUNNING", "TERMINATING"):
 
@@ -287,16 +301,25 @@ class ElasticCollector:
             if state == "TERMINATING":
                 continue
             for kind, prefix in (("aid", "/aid/v1"), ("air", "/air/data/v1")):
-                rows, ok = read(
-                    kind,
-                    lambda: sdk._workspace_resource_lifecycle(
-                        cluster,
-                        api_prefix=prefix,
-                        resource_name=kind + "s",
-                        state=state,
-                    ),
-                )
+                try:
+                    rows, ok = read(
+                        kind,
+                        lambda: sdk._workspace_resource_lifecycle(
+                            cluster,
+                            api_prefix=prefix,
+                            resource_name=kind + "s",
+                            state=state,
+                        ),
+                    )
+                except Exception:
+                    rows, ok = [], False
+                    warnings.append(
+                        ("开发机" if kind == "aid" else "推理部署")
+                        + "列表暂不可用，相关统计不完整。"
+                    )
                 complete &= ok
+                if kind == "aid":
+                    spot_complete &= ok
                 for raw in rows:
                     match = scoped(raw, qid, self.queue)
                     if (
@@ -304,9 +327,17 @@ class ElasticCollector:
                         and match is False
                         and cpu_spot(raw, qid, client._get_base_path())
                     ):
+                        for prop in ("current_properties", "properties"):
+                            work = (raw.get(prop) or {}).get(
+                                "workload_properties"
+                            ) or {}
+                            ref = work.get("queue")
+                            if ref:
+                                spot_ids.add(ref["id"])
                         if raw.get("uid"):
                             records[raw["uid"]] = (raw, kind, state, True)
                         else:
+                            spot_complete = False
                             warnings.append("闲时开发机缺少标识，本次统计可能不完整。")
                     elif match is None or not raw.get("uid"):
                         complete = False
@@ -434,6 +465,17 @@ class ElasticCollector:
             )
         # Optional read is bounded across all pages. Failure must never block
         # the core queue, and a previous pool sample must not leak into this one.
+        spot_quota = None
+        workspace = (props.get("workspace") or {}).get("id")
+        if workspace and time.monotonic() - started < deadline_seconds - 9:
+            try:
+                spot_quota = self.pool_gateway._call(
+                    "spot", lambda: read_spot(client, qid, workspace, spot_ids)
+                )
+            except Exception:
+                spot_quota = None
+            if not spot_quota:
+                warnings.append("闲时队列配额暂不可用，开发机申请量仍单独统计。")
         pool = None
         if time.monotonic() - started < deadline_seconds - 9:
             try:
@@ -454,6 +496,8 @@ class ElasticCollector:
             warnings=warnings,
             resources=resources,
             shared_pool=pool,
+            spot_quota=spot_quota,
+            spot_complete=spot_complete,
             pending_complete=complete,
             workloads=rows,
             pending_workloads=[],

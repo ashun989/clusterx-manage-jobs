@@ -21,7 +21,7 @@ GROUP_POLICY = ROOT / "config/groups.example.yaml"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from clusterx_monitor.collector import (
+from reserved_fixtures.collector import (
     ClusterCollector,
     _aid_pod_start_times,
     _attach_telemetry,
@@ -41,7 +41,7 @@ from clusterx_monitor.collector import (
 from clusterx_monitor.auth import AdminAuth, initialize_auth_config
 from clusterx_monitor.models import PolicyConfig
 from clusterx_monitor.policy import PolicyManager, load_policy
-from clusterx_monitor.reserved import apply_policy
+from reserved_fixtures.reserved import apply_policy
 from clusterx_monitor.store import PlanCache, SnapshotStore, SQLiteHistoryStore
 
 
@@ -1293,8 +1293,8 @@ class LifecycleTests(unittest.TestCase):
                 "placements": [{"_pod_uid": pod_uid}],
             }
 
-        with mock.patch("clusterx_monitor.collector._running_aid_lifecycle", return_value=({}, True)), mock.patch(
-            "clusterx_monitor.collector._aid_pod_start_times",
+        with mock.patch("reserved_fixtures.collector._running_aid_lifecycle", return_value=({}, True)), mock.patch(
+            "reserved_fixtures.collector._aid_pod_start_times",
             side_effect=[{"pod-1": "2026-08-14T08:00:00+00:00"}, {"pod-2": "2026-08-15T08:00:00+00:00"}],
         ) as events:
             first = {"aid": aid_workload("pod-1")}
@@ -1318,7 +1318,7 @@ class LifecycleTests(unittest.TestCase):
         }
         warnings = []
         with mock.patch(
-            "clusterx_monitor.collector._running_training_lifecycle",
+            "reserved_fixtures.collector._running_training_lifecycle",
             side_effect=RuntimeError("unavailable"),
         ):
             collector._enrich_lifecycle({"job": item}, warnings)
@@ -1347,7 +1347,7 @@ class LifecycleTests(unittest.TestCase):
             },
         }
         with mock.patch(
-            "clusterx_monitor.collector._running_training_lifecycle",
+            "reserved_fixtures.collector._running_training_lifecycle",
             side_effect=[(exact, True), RuntimeError("temporary failure")],
         ):
             first = {"job": training_workload()}
@@ -1366,7 +1366,7 @@ class LifecycleTests(unittest.TestCase):
         collector = ClusterCollector(mock.Mock(), "queue", "cluster")
         item = {"workload_id": "job", "type": "trainingJob", "placements": []}
         with mock.patch(
-            "clusterx_monitor.collector._running_training_lifecycle",
+            "reserved_fixtures.collector._running_training_lifecycle",
             return_value=({}, True),
         ):
             collector._enrich_lifecycle({"job": item}, [])
@@ -1513,7 +1513,7 @@ class StoreAndTelemetryTests(unittest.TestCase):
         cluster = mock.Mock(client=client, cfg={"workspace": "ws"})
         collector = ClusterCollector(cluster, "q", "c")
         with mock.patch("clusterx_monitor.clusterx._query_gpu_telemetry", return_value=[]), mock.patch(
-            "clusterx_monitor.collector._pending_workloads", return_value=([], True)
+            "reserved_fixtures.collector._pending_workloads", return_value=([], True)
         ), mock.patch("clusterx_monitor.clusterx._query_workload_history", return_value={}) as history:
             first = collector.collect(historical_refresh_minutes=5)
             second = collector.collect(historical_refresh_minutes=5)
@@ -1523,7 +1523,7 @@ class StoreAndTelemetryTests(unittest.TestCase):
 
         failed = ClusterCollector(cluster, "q", "c")
         with mock.patch("clusterx_monitor.clusterx._query_gpu_telemetry", return_value=[]), mock.patch(
-            "clusterx_monitor.collector._pending_workloads", return_value=([], True)
+            "reserved_fixtures.collector._pending_workloads", return_value=([], True)
         ), mock.patch("clusterx_monitor.clusterx._query_workload_history", side_effect=RuntimeError("prom down")) as history:
             result = failed.collect(historical_refresh_minutes=5)
             second = failed.collect(historical_refresh_minutes=5)
@@ -1574,7 +1574,7 @@ class StoreAndTelemetryTests(unittest.TestCase):
         cluster = mock.Mock(client=client, cfg={"workspace": "ws"})
         collector = ClusterCollector(cluster, "q", "c")
         with mock.patch("clusterx_monitor.clusterx._query_gpu_telemetry", return_value=[]), mock.patch(
-            "clusterx_monitor.collector._pending_workloads", return_value=([], True)
+            "reserved_fixtures.collector._pending_workloads", return_value=([], True)
         ), mock.patch("clusterx_monitor.clusterx._query_workload_history", return_value={}):
             result = collector.collect()
         item = result["workloads"][0]
@@ -1757,7 +1757,7 @@ class StoreAndTelemetryTests(unittest.TestCase):
         with mock.patch(
             "clusterx_monitor.clusterx._query_gpu_telemetry", return_value=[],
         ), mock.patch(
-            "clusterx_monitor.collector._pending_workloads", return_value=([], True),
+            "reserved_fixtures.collector._pending_workloads", return_value=([], True),
         ), mock.patch(
             "clusterx_monitor.clusterx._query_workload_history", return_value={},
         ):
@@ -1826,7 +1826,7 @@ class StoreAndTelemetryTests(unittest.TestCase):
             }],
         }
         with mock.patch(
-            "clusterx_monitor.collector._pending_workspace_resources",
+            "reserved_fixtures.collector._pending_workspace_resources",
             return_value=([], True),
         ):
             jobs, complete = _pending_workloads(cluster, "queue")
@@ -1889,7 +1889,7 @@ class StoreAndTelemetryTests(unittest.TestCase):
             }],
         }
         with mock.patch(
-            "clusterx_monitor.collector._pending_workspace_resources",
+            "reserved_fixtures.collector._pending_workspace_resources",
             return_value=([], True),
         ):
             jobs, complete = _pending_workloads(cluster, "queue")

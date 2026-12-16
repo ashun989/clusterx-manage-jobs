@@ -8,7 +8,9 @@ from typing import Literal
 
 from fastapi import APIRouter, Request, Response, HTTPException, Query
 from pydantic import BaseModel
+from . import resource_history as rh
 from .usage import Report, Scope, report
+from .queues import Queues, Breakdown
 from .capacity import Pool, WaitCheck
 
 
@@ -22,6 +24,7 @@ class Meter(BaseModel):
 
 
 class Member(BaseModel):
+    usage: Breakdown
     group: str
     user: str
     allocated_gpu: int
@@ -31,6 +34,7 @@ class Member(BaseModel):
 
 
 class Group(BaseModel):
+    usage: Breakdown
     group: str
     members: list[str]
     allocated_gpu: int
@@ -62,6 +66,13 @@ class Alert(BaseModel):
 
 
 class Task(BaseModel):
+    instances: int = 0
+    queue_key: Literal["elastic", "spot"] = "elastic"
+    requested_cpu: float | None = None
+    requested_memory_gib: float | None = None
+    resource_basis: str = "requested"
+    replicas: int | None = None
+    replica_size: int | None = None
     workload_id: str
     workload_uid: str
     workload_name: str
@@ -82,6 +93,7 @@ class Task(BaseModel):
     telemetry: Meter
     nodes: list[str]
     issues: list[str]
+    limit_violation: bool
     resource_violation: bool
     wait_check: WaitCheck | None = None
 
@@ -122,6 +134,7 @@ class Detail(Task):
 
 
 class Dashboard(BaseModel):
+    queues: Queues
     snapshot_id: str
     generated_at: str
     interval_s: int
@@ -139,8 +152,12 @@ class Dashboard(BaseModel):
 
 
 def task_fields(row):
+    from .queues import violation
+
     return {
+        "limit_violation": violation(row),
         **row,
+        "instances": len(row["placements"]),
         "nodes": sorted({s for p in row["placements"] for s in (p["node"], p["pod"])}),
         "resource_violation": any(
             f["category"] == "resource-shape" and f["status"] == "violation"
@@ -223,6 +240,19 @@ def router(runtime):
             }
         )
 
+    @routes.get("/resource-usage", response_model=rh.ResourceReport)
+    async def resource_usage(
+        start: int,
+        end: int,
+        scope: Scope = "queue",
+        name: str = Query("", max_length=256),
+        fleet: rh.Fleet = "elastic",
+        kind: rh.Kind = "all",
+    ):
+        if fleet == "spot" and kind not in ("all", "aid"):
+            raise HTTPException(422, "闲时队列仅统计开发机")
+        return await calculate_usage(start, end, scope, name, fleet, kind)
+
     @routes.get("/analytics", response_model=Report)
     async def analytics(
         start: int,
@@ -230,6 +260,9 @@ def router(runtime):
         scope: Scope = "queue",
         name: str = Query("", max_length=256),
     ):
+        return await calculate_usage(start, end, scope, name)
+
+    async def calculate_usage(start, end, scope, name, fleet=None, kind=None):
         if (
             not 0 < start < end <= time.time() + 300
             or end - start > 31 * 86400
@@ -239,12 +272,14 @@ def router(runtime):
         history = store.persistent_history
         if not history or time.monotonic() < history._failure_cooldown_until:
             raise HTTPException(503, "历史数据库暂不可用，实时看板仍可使用")
-        key = (store.head()[0].get("snapshot_id"), start, end, scope, name)
+        key = (store.head()[0].get("snapshot_id"), start, end, scope, name, fleet, kind)
         if key in cache:
             return cache[key]
 
         def calculate():
             with closing(history._connect()) as db:
+                if fleet:
+                    return rh.report(db, start, end, scope, name, fleet, kind)
                 return report(db, start, end, scope, name)
 
         async def load():

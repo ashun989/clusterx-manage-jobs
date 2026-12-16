@@ -1,6 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Download, CalendarClock, ChevronDown } from "lucide-react";
+import { Resources } from "./Resources";
 import { api, errorMessage } from "../api";
 import {
   type Report,
@@ -225,6 +226,7 @@ export function History({
   jump: Jump;
   dark: boolean;
 }) {
+  const rank = f.mode === "ranking";
   const [metric, setMetric] = useState<Metric>("gpu");
   const range = f.range ?? "24h",
     custom = range === "custom";
@@ -254,7 +256,7 @@ export function History({
   };
   const query = useQuery({
     queryKey: ["analytics", start, end, scope, name],
-    enabled: valid,
+    enabled: valid && rank,
     staleTime: 60000,
     retry: 1,
     queryFn: ({ signal }) =>
@@ -283,13 +285,23 @@ export function History({
   return (
     <>
       <div className="tools">
-        <h2>统计范围</h2>
+        <div className="seg">
+          <button aria-pressed={!rank} onClick={() => jump({ ...f, mode: "" })}>
+            资源用量
+          </button>
+          <button
+            aria-pressed={rank}
+            onClick={() => jump({ ...f, mode: "ranking" })}
+          >
+            GPU 排名与功耗
+          </button>
+        </div>
         <select
           aria-label="统计对象"
           value={scope + ":" + name}
           onChange={(e) => select(e.target.value)}
         >
-          <option value="queue:">全部队列</option>
+          <option value="queue:">全队列</option>
           <optgroup label="分组">
             {Array.from(groups, (g) => (
               <option key={g} value={"group:" + g}>
@@ -316,10 +328,12 @@ export function History({
             </button>
           ))}
         </div>
-        <button disabled={!r} onClick={() => r && download(r)}>
-          <Download size={14} />
-          导出 CSV
-        </button>
+        {rank && (
+          <button disabled={!r} onClick={() => r && download(r)}>
+            <Download size={14} />
+            导出 CSV
+          </button>
+        )}
       </div>
       {custom && (
         <div className="tools">
@@ -336,6 +350,8 @@ export function History({
       )}
       {!valid ? (
         <p className="empty">请选择不超过 31 天的有效时段</p>
+      ) : !rank ? (
+        <Resources {...{ start, end, scope, name, dark, f, jump }} />
       ) : query.error ? (
         <p role="alert">{errorMessage(query.error)}</p>
       ) : !r ? (

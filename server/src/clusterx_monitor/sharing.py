@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from .queues import breakdown, queue_views, spot_wait
 from .capacity import queue_headroom, wait_check
 from .rules import (
     _alert,
@@ -132,6 +133,7 @@ def evaluate(raw, policy):
             allocated_gpu=sum(w["total_gpu"] for w in items),
             waiting_gpu=sum(w["waiting_gpu"] or 0 for w in items),
             workload_count=len(items),
+            usage=breakdown(items),
             telemetry=metrics(items),
         )
 
@@ -191,6 +193,7 @@ def evaluate(raw, policy):
             )
         )
     snap.update(
+        queues=queue_views(snap, policy, complete),
         groups=groups,
         users=[
             dict(
@@ -219,6 +222,8 @@ def evaluate(raw, policy):
     )
     for row in waiting:
         if row.get("cpu_spot"):
+            if snap["queues"]["spot"]["cpu"]:
+                row["wait_check"] = spot_wait(row, snap["queues"]["spot"])
             continue
         row["wait_check"] = wait_check(row, snap["capacity"], complete=complete)
     snap["telemetry_status"] = (

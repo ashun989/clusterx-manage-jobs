@@ -80,8 +80,12 @@ else:  # pragma: no cover - dependency installation is tested in CI
 from clusterx_monitor import __version__
 from clusterx_monitor.auth import AdminAuth, initialize_auth_config
 from clusterx_monitor.policy import PolicyManager, load_policy
-from clusterx_monitor.reserved import apply_policy
-from clusterx_monitor.service import MonitorRuntime, create_app
+from reserved_fixtures.reserved import apply_policy
+from clusterx_monitor.service import MonitorRuntime as Runtime, create_app
+
+class MonitorRuntime(Runtime):
+    # The HTTP regression suite feeds fixed-node fixtures. Production uses PT only.
+    evaluate = staticmethod(apply_policy)
 
 
 def raw_snapshot():

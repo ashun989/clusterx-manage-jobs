@@ -12,7 +12,6 @@ from .policy import PolicyManager
 from .store import SnapshotStore, SQLiteHistoryStore
 
 if TYPE_CHECKING:
-    from .collector import ClusterCollector
     from .notifications.store import Store as NotificationStore
 
 logger = logging.getLogger("clusterx_monitor")
@@ -21,7 +20,7 @@ logger = logging.getLogger("clusterx_monitor")
 class MonitorRuntime:
     def __init__(
         self,
-        collector: ClusterCollector | ElasticCollector,
+        collector: ElasticCollector,
         policy: PolicyManager,
         *,
         history_db: str | Path | None = None,
@@ -70,12 +69,13 @@ class MonitorRuntime:
             "realtime_log_failures_total": 0,
         }
 
-    def _apply_policy(self, raw: dict[str, Any], policy=None) -> dict[str, Any]:
+    @staticmethod
+    def evaluate(raw,policy):
         from .sharing import evaluate
+        return evaluate(raw,policy)
 
-        if raw.get("queue_mode") != "elastic":
-            from .reserved import apply_policy as evaluate
-        snapshot = evaluate(raw, policy or self.policy.policy)
+    def _apply_policy(self, raw: dict[str, Any], policy=None) -> dict[str, Any]:
+        snapshot = self.evaluate(raw, policy or self.policy.policy)
         snapshot["interval_s"] = (policy or self.policy.policy).refresh_seconds
         config_error = self.policy.error
         snapshot["policy_config"] = {

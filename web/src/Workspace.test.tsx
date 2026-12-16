@@ -10,7 +10,8 @@ import {
 import { afterEach, expect, it, vi } from "vitest";
 import { mock } from "./mock";
 import { type Dashboard } from "./types";
-import { matches, SpotSummary } from "./features/Tasks";
+import { matches } from "./features/Tasks";
+import { Metrics } from "./features/Overview";
 import { SubscriptionsProvider, FollowActions } from "./Subscriptions";
 import { api } from "./api";
 vi.mock("./api", async (importOriginal) => ({
@@ -42,16 +43,9 @@ it("keeps CPU spot totals and inference filters separate", () => {
   );
   expect(matches(air, { kind: "spot" })).toBe(false);
   expect(matches(air, { q: "推理" })).toBe(true);
-  render(
-    <SpotSummary
-      d={{ ...d, tasks: [dev, air, { ...dev, stage: "WAITING" }] }}
-      jump={jump}
-    />,
-  );
-  const button = screen.getByRole("button");
-  expect(button).toHaveTextContent(
-    /运行 1 台 · 排队 1 台.*8 核 · 32 GiB.*1 台超限/,
-  );
+  render(<Metrics d={d} jump={jump} />);
+  const button = screen.getByRole("button", { name: "查看开发机" });
+  expect(screen.getByText("约 5 台")).toBeVisible();
   fireEvent.click(button);
   expect(jump).toHaveBeenCalledWith({ view: "tasks", kind: "spot" });
 });
@@ -98,4 +92,13 @@ it("shows distinct follow and email states and opens the settings for the right 
   ).toBeChecked();
   fireEvent.click(screen.getByLabelText("关闭邮箱面板"));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("distinguishes exceeding a limit from other warning messages", () => {
+  const t = { ...dev, limit_violation: false, issues: ["采集缺失"] };
+  expect(matches(t, { stage: "limits" })).toBe(false);
+  expect(matches({ ...t, limit_violation: true }, { stage: "limits" })).toBe(
+    true,
+  );
+  expect(matches(t, { stage: "issues" })).toBe(true);
 });

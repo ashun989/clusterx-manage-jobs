@@ -418,7 +418,16 @@ def _workload_limits(
             "memory_sample_count": 0,
         },
     )
-    cfg = policy.low_utilization
+    from .models import activity_policy
+    cfg = activity_policy(policy,kind) if workload.get("queue_key") else policy.low_utilization
+    if kind=="air" and workload.get("queue_key") and workload.get("requested_gpu"):
+        for key,ratio,label in (("requested_cpu",policy.inference.cpu_per_gpu,"CPU"),("requested_memory_gib",policy.inference.memory_gib_per_gpu,"GiB 内存")):
+            value=workload.get(key)
+            if ratio is None or value is None: continue
+            maximum=ratio*workload["requested_gpu"]
+            if value>maximum:
+                findings.append(_finding("resource.inference."+key,"resource-shape","violation",
+                    f"推理服务申请 {value:g} {label}，上限 {maximum:g} {label}",observed={key:value},limit={key:maximum}))
     history.setdefault("gpu_power_avg_w", None)
     history.setdefault("power_sample_count", 0)
     raw_power = history.get("gpu_power_avg_w")
@@ -441,7 +450,9 @@ def _workload_limits(
     memory_available = memory is not None
     power_enabled = cfg.gpu_power_threshold_pct is not None
     power_available = power_enabled and power_pct is not None
-    if kind not in {"trainingJob", "aid", "air"} or total_gpu <= 0:
+    if all(v is None for v in (cfg.gpu_compute_threshold_pct,cfg.gpu_memory_threshold_pct,cfg.gpu_power_threshold_pct)):
+        history["evaluation_status"]="disabled"
+    elif kind not in {"trainingJob", "aid", "air"} or total_gpu <= 0:
         history["evaluation_status"] = "not-applicable"
     elif runtime is None:
         history["evaluation_status"] = "unavailable"
@@ -458,9 +469,9 @@ def _workload_limits(
             else "partial"
         )
         triggered = []
-        if compute_available and float(compute) <= cfg.gpu_compute_threshold_pct:
+        if cfg.gpu_compute_threshold_pct is not None and compute_available and float(compute) <= cfg.gpu_compute_threshold_pct:
             triggered.append("compute")
-        if memory_available and float(memory) <= cfg.gpu_memory_threshold_pct:
+        if cfg.gpu_memory_threshold_pct is not None and memory_available and float(memory) <= cfg.gpu_memory_threshold_pct:
             triggered.append("memory")
         if power_available and power_pct <= cfg.gpu_power_threshold_pct:
             triggered.append("power")

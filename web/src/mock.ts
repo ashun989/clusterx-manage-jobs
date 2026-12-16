@@ -9,7 +9,18 @@ export function mock(path: string) {
     reported_gpu_count: 240,
     compute_reported_gpu_count: 240,
   };
+  const usage = {
+    training_gpu: 0,
+    inference_gpu: 0,
+    development_gpu: 0,
+    machines: 0,
+    spot_cpu: 0,
+    spot_memory: 0,
+    waiting: 0,
+    violations: 0,
+  };
   const users = Array.from({ length: 20 }, (_, i) => ({
+    usage: { ...usage, training_gpu: i < 15 ? 16 : 0, waiting: i < 5 ? 1 : 0 },
     user: "researcher-" + (i + 1),
     group: "team-" + (1 + (i % 5)),
     allocated_gpu: i < 15 ? 16 : 0,
@@ -19,6 +30,7 @@ export function mock(path: string) {
   }));
   const groups = Array.from({ length: 5 }, (_, i) => ({
     group: "team-" + (i + 1),
+    usage: { ...usage, training_gpu: 48, waiting: 1 },
     members: users.filter((_, k) => k % 5 === i).map((u) => u.user),
     allocated_gpu: 48,
     waiting_gpu: 8,
@@ -36,6 +48,11 @@ export function mock(path: string) {
     resource_name: "vision-" + i,
     type: "trainingJob",
     cpu_spot: false,
+    queue_key: "elastic" as const,
+    resource_basis: "workers",
+    instances: i < 15 ? 2 : 0,
+    requested_cpu: 112,
+    requested_memory_gib: 960,
     stage: i < 15 ? "RUNNING" : "WAITING",
     total_gpu: i < 15 ? 16 : 0,
     requested_gpu: i < 15 ? 16 : 8,
@@ -79,6 +96,7 @@ export function mock(path: string) {
           ? ["历史算力指标低于或等于阈值"]
           : [],
     resource_violation: i === 0,
+    limit_violation: i === 0,
     runtime_hours: i < 15 ? 1.3 : null,
   }));
   const points = Array.from({ length: 60 }, (_, i) => ({
@@ -92,6 +110,33 @@ export function mock(path: string) {
   if (path === "/dashboard")
     return {
       queue: "demo-pt",
+      queues: {
+        elastic: {
+          cluster: "demo",
+          name: "pt",
+          cpu: { total: 5600, allocated: 3360, remaining: 2240 },
+          memory: { total: 48000, allocated: 28800, remaining: 19200 },
+          gpu: { total: 400, allocated: 240, remaining: 160 },
+          complete: true,
+          running: 15,
+          waiting: 5,
+          violations: 1,
+        },
+        spot: {
+          cluster: "cpu",
+          name: "spot",
+          cpu: { total: 160, allocated: 64, remaining: 96 },
+          memory: { total: 320, allocated: 192, remaining: 128 },
+          gpu: null,
+          complete: true,
+          running: 8,
+          waiting: 0,
+          violations: 0,
+          fits: 5,
+          standard_cpu: 8,
+          standard_memory: 24,
+        },
+      },
       snapshot_id: "demo",
       generated_at: new Date().toISOString(),
       interval_s: 60,
@@ -155,6 +200,48 @@ export function mock(path: string) {
         generated_at: new Date(p.ts * 1000).toISOString(),
         allocated_gpu: p.gpu,
       })),
+    };
+  if (path.startsWith("/resource-usage"))
+    return {
+      first: points[0].ts,
+      since: points[0].ts,
+      covered_seconds: 3600,
+      partial_samples: 0,
+      mean_wait: 600,
+      max_wait: 1450,
+      points: points.map((p, i) => ({
+        ...p,
+        cpu: 48 + (i % 16),
+        memory: 180 + (i % 25),
+        machines: 8,
+        queued: i % 5,
+        violations: 1,
+      })),
+      hours: {
+        gpu: 210,
+        cpu: 56,
+        memory: 190,
+        machines: 8,
+        queued: 2,
+        violations: 1,
+      },
+      average: {
+        gpu: 210,
+        cpu: 56,
+        memory: 190,
+        machines: 8,
+        queued: 2,
+        violations: 1,
+        util: 61,
+      },
+      peak: {
+        gpu: 239,
+        cpu: 63,
+        memory: 204,
+        machines: 8,
+        queued: 4,
+        violations: 1,
+      },
     };
   if (path.startsWith("/analytics"))
     return {
