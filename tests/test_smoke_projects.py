@@ -128,14 +128,12 @@ class SmokeProjectTests(unittest.TestCase):
             skill_root / "references" / "clusterx-cli.md"
         ).read_text(encoding="utf-8")
 
-        for text in (skill_text, reference_text):
-            self.assertIn("32 Unicode characters", text)
-            self.assertIn("nodes_ip", text)
-            self.assertIn("--worker", text)
-            self.assertIn("--hours", text)
-            self.assertIn("10,000", text)
-            self.assertIn("--page-token", text)
-            self.assertIn("--streaming", text)
+        self.assertIn("references/submission.md", skill_text)
+        submission = (skill_root / "references/submission.md").read_text()
+        self.assertIn("--preview", submission)
+        self.assertIn("--mount-access-mode", submission)
+        for token in ("32 Unicode characters","nodes_ip","--worker","--hours","10,000","--page-token","--streaming"):
+            self.assertIn(token, reference_text)
 
     def test_skill_documents_2026_8_19_features(self):
         skill_root = ROOT / "skills" / "clusterx-manage-jobs"
@@ -249,11 +247,12 @@ class SmokeProjectTests(unittest.TestCase):
         for marker in ("config.js", "--allowed-origin", "npm run build"):
             self.assertIn(marker, web_readme)
         self.assertIn("release-manifest.json", release_doc)
+        cli_reference = (skill_root / "references/monitoring.md").read_text()
         for marker in (
             "Exit status `0`",
             "service unavailable",
             "cached snapshot",
-            "min-workloads",
+            "diagnose",
             "power telemetry",
             "never claimed as releasable",
             "utilization.low_gpu_activity",

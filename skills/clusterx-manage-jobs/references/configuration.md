@@ -60,7 +60,8 @@ chmod 600 ~/.config/clusterx.yaml
 先安装独立客户端（它提供 Monitor CLI 和 Clusterx 包装器），再检查配置：
 
 ```bash
-python3 -m pip install clusterx-monitor-cli
+python3 -m pip install --upgrade /path/to/clusterx_monitor_cli-<version>-py3-none-any.whl
+clusterx-monitor-cli --version
 ```
 
 ```bash
@@ -79,16 +80,7 @@ clusterx-exec --cwd <project-dir> -- log <job-id> --hours 6
 
 包装器只报告配置来源和路径，不输出配置值。
 
-训练任务提交使用不含用户或分组信息的公开资源策略。设置
-`CLUSTERX_MONITOR_URL` 后，Skill 与包装器优先读取 Monitor 当前有效策略；查询不可用或没有有效策略时，依次回退到包装器显式参数
-`--resource-policy <path>`、`CLUSTERX_RESOURCE_POLICY` 和随包策略
-`assets/resource-policy.json`。显式 `--resource-policy` 始终优先于 Monitor。
-有 GPU 时 CPU/内存上限分别为 `GPU × cpu_per_gpu` 和
-`GPU × memory_gib_per_gpu`；0 GPU 时使用对应的每节点上限。包装器在调用
-Clusterx 前硬阻断超限请求。
-
-队列监控只读取配置的 Monitor 缓存。使用 `CLUSTERX_MONITOR_URL` 指定共享服务，
-也可用 `--endpoint` 覆盖。默认地址为 `http://127.0.0.1:8765`。不要在仓库中写入真实内部地址。
-新版按 GPU 弹性队列统计。CPU 开发机由独立队列管理。分组只保留成员和 GPU 软配额，
-不再配置固定节点。服务端分组文件权限应为 600。默认组成员列表留空，
-`remainder` 按队列总额度减去显式软配额计算，最低为零。
+使用 `CLUSTERX_MONITOR_URL` 指定团队服务地址，本机默认入口为 `http://127.0.0.1:8765`。
+设置 `CLUSTERX_USER` 为平台账号，或在查询中指定 `--user`。不从系统用户名推断账号。
+运行 `clusterx-monitor-cli status --format json` 查看服务版本及采集状态。
+训练限制和回退顺序见[资源策略](resource-policy.md)，用量和排队查询见[监控](monitoring.md)。

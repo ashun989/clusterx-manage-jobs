@@ -75,15 +75,22 @@ class ClusterxSdkTests(unittest.TestCase):
 
     def test_monitor_node_and_training_pagination_use_actual_sdk(self):
         from clusterx.launcher.ssp.api import SSPAPIClient
-        from clusterx_monitor.collector import _list_queue_nodes, _list_training_jobs_page
+        from clusterx_monitor.clusterx import _list_training_jobs_page
+        from clusterx_monitor.capacity import cluster_inventory
+        from clusterx_monitor.elastic import pages
         client = SSPAPIClient('https://example.invalid', 's', 'g', 'r', 'w', 'placeholder', 'placeholder')
         self.cluster.client = client
+        def node(uid):
+            return dict(uid=uid,machine_type="gpu",state="RUNNING",scheduling_state={"scheduling_disabled":False},
+                kubernetes_node_status={"state":"READY"},summary_data=[dict(resource_type="DEVICE",unit="card",total=8,allocated=0,unallocated=8,fault=0)])
         with mock.patch.object(client, '_make_management_request', side_effect=[
-            {'nodes': [{'id': 'one'}], 'total_size': 2, 'next_page_token': 'cursor'},
-            {'nodes': [{'id': 'two'}], 'total_size': 2},
+            {'properties':{'node_status':{'total':2}}},
+            {'nodes': [node("one")], 'total_size': 2, 'next_page_token': 'cursor'},
+            {'nodes': [node("two")], 'total_size': 2},
         ]) as request:
-            nodes = _list_queue_nodes(self.cluster, 'cluster', 'queue')
-            self.assertEqual([node['id'] for node in nodes], ['one', 'two'])
+            props=dict(cluster={"id":"cluster"},machine_type_allocation=[{"machine_type":"gpu"}])
+            pool=cluster_inventory(client, "cluster/queues/q", props, pages)
+            self.assertEqual(pool["total_gpu"],16)
             self.assertEqual(request.call_args.kwargs['params']['page_token'], 'cursor')
         with mock.patch.object(client, '_make_request', return_value={'training_jobs': [], 'total_size': 0}) as request:
             _list_training_jobs_page(self.cluster, 'queue', 'RUNNING', None)

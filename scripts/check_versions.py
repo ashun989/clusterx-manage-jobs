@@ -18,7 +18,7 @@ def text_version(path: Path) -> str:
 
 
 def metadata_version(path: Path) -> str:
-    match = re.search(r'^version\s*=\s*["\']([^"\']+)', path.read_text(encoding="utf-8"), re.MULTILINE)
+    match = re.search(r'^(?:version|VERSION)\s*=\s*["\']([^"\']+)', path.read_text(encoding="utf-8"), re.MULTILINE)
     if not match:
         raise ValueError(f"version is missing from {path}")
     return match.group(1)
@@ -32,6 +32,8 @@ def python_version(path: Path) -> str:
 
 
 def main() -> int:
+    from sync_resource_policy import sync
+    sync(check=True)
     web_package = json.loads((root / "web/package.json").read_text(encoding="utf-8"))
     web_lock = json.loads((root / "web/package-lock.json").read_text(encoding="utf-8"))
     versions = {
@@ -48,6 +50,7 @@ def main() -> int:
         },
         "client": {
             "client/VERSION": text_version(root / "client/VERSION"),
+            "runtime": metadata_version(root / "client/src/clusterx_monitor_cli/version.py"),
             "client/pyproject.toml": metadata_version(root / "client/pyproject.toml"),
         },
         "skill": {

@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 from decimal import Decimal, InvalidOperation
 from importlib.resources import files as resource_files
-from ipaddress import IPv4Address, ip_address
 import json
 import os
 from pathlib import Path
@@ -18,6 +17,11 @@ from typing import Mapping
 
 import requests
 import yaml
+
+if __package__:
+    from . import advice, pt
+else:
+    import advice, pt
 
 try:
     from .config_resolver import inspect_config, resolve_config
@@ -38,7 +42,9 @@ except (ModuleNotFoundError, FileNotFoundError):
         / "clusterx_monitor_cli_assets"
         / "resource-policy.json"
     )
-DEFAULT_IDENTITY_CONFIG = Path("~/.config/clusterx-manage-jobs/identity.yaml").expanduser()
+DEFAULT_IDENTITY_CONFIG = Path(
+    "~/.config/clusterx-manage-jobs/identity.yaml"
+).expanduser()
 MONITOR_URL_ENV = "CLUSTERX_MONITOR_URL"
 CLUSTERX_USER_ENV = "CLUSTERX_USER"
 
@@ -58,7 +64,7 @@ def _resource_option(clusterx_args: list[str], name: str, default: str) -> str:
             continue
         prefix = name + "="
         if argument.startswith(prefix):
-            value = argument[len(prefix):]
+            value = argument[len(prefix) :]
         index += 1
     return value
 
@@ -73,7 +79,9 @@ def _training_limits(payload: object) -> tuple[Decimal, Decimal, Decimal, Decima
         cpu_per_gpu = Decimal(str(training["cpu_per_gpu"]))
         memory_gib_per_gpu = Decimal(str(training.get("memory_gib_per_gpu", 120)))
         zero_gpu_max_cpu = Decimal(str(training["zero_gpu_max_cpu_per_node"]))
-        zero_gpu_max_memory = Decimal(str(training.get("zero_gpu_max_memory_gib_per_node", 240)))
+        zero_gpu_max_memory = Decimal(
+            str(training.get("zero_gpu_max_memory_gib_per_node", 240))
+        )
     except (KeyError, TypeError, InvalidOperation) as error:
         raise ValueError(f"cannot load resource policy: {error}") from error
     for name, value in (
@@ -95,10 +103,13 @@ def _load_training_policy(path: Path) -> tuple[Decimal, Decimal, Decimal, Decima
     return _training_limits(payload)
 
 
-def _load_monitor_training_policy(endpoint: str) -> tuple[Decimal, Decimal, Decimal, Decimal] | None:
+def _load_monitor_training_policy(
+    endpoint: str,
+) -> tuple[Decimal, Decimal, Decimal, Decimal] | None:
     try:
         response = requests.get(
-            endpoint.rstrip("/") + "/api/v1/policy", timeout=(3, 5),
+            endpoint.rstrip("/") + "/api/v1/policy",
+            timeout=(3, 5),
             proxies={"http": "", "https": ""},
         )
         response.raise_for_status()
@@ -139,16 +150,38 @@ def _resolve_training_policy(
 def _memory_gib(value: str) -> Decimal:
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([kmgtpe]i?b?|b)?\s*", value, re.I)
     if not match:
-        raise ValueError("--memory-per-task must be a non-negative number with an optional memory unit")
+        raise ValueError(
+            "--memory-per-task must be a non-negative number with an optional memory unit"
+        )
     amount = Decimal(match.group(1))
     unit = (match.group(2) or "").lower()
     decimal_prefixes = {
-        "k": 1, "kb": 1, "m": 2, "mb": 2, "g": 3, "gb": 3,
-        "t": 4, "tb": 4, "p": 5, "pb": 5, "e": 6, "eb": 6,
+        "k": 1,
+        "kb": 1,
+        "m": 2,
+        "mb": 2,
+        "g": 3,
+        "gb": 3,
+        "t": 4,
+        "tb": 4,
+        "p": 5,
+        "pb": 5,
+        "e": 6,
+        "eb": 6,
     }
     binary_prefixes = {
-        "ki": 1, "kib": 1, "mi": 2, "mib": 2, "gi": 3, "gib": 3,
-        "ti": 4, "tib": 4, "pi": 5, "pib": 5, "ei": 6, "eib": 6,
+        "ki": 1,
+        "kib": 1,
+        "mi": 2,
+        "mib": 2,
+        "gi": 3,
+        "gib": 3,
+        "ti": 4,
+        "tib": 4,
+        "pi": 5,
+        "pib": 5,
+        "ei": 6,
+        "eib": 6,
     }
     if unit in decimal_prefixes:
         amount *= Decimal(1000) ** decimal_prefixes[unit] / (Decimal(1024) ** 3)
@@ -168,7 +201,8 @@ def _memory_gib(value: str) -> Decimal:
 
 
 def _validate_training_resources(
-    clusterx_args: list[str], limits: tuple[Decimal, Decimal, Decimal, Decimal],
+    clusterx_args: list[str],
+    limits: tuple[Decimal, Decimal, Decimal, Decimal],
 ) -> str | None:
     if not clusterx_args or clusterx_args[0] != "run":
         return None
@@ -184,18 +218,26 @@ def _validate_training_resources(
     if not gpus.is_finite() or gpus < 0 or gpus != gpus.to_integral_value():
         return "invalid Clusterx training resources: --gpus-per-task must be a non-negative integer"
     if not cpus.is_finite() or cpus < 0:
-        return "invalid Clusterx training resources: --cpus-per-task must be non-negative"
+        return (
+            "invalid Clusterx training resources: --cpus-per-task must be non-negative"
+        )
     cpu_per_gpu, memory_per_gpu, zero_gpu_max_cpu, zero_gpu_max_memory = limits
     maximum = zero_gpu_max_cpu if gpus == 0 else gpus * cpu_per_gpu
     if cpus > maximum:
-        rule = "zero_gpu_max_cpu_per_node" if gpus == 0 else "gpus_per_task × cpu_per_gpu"
+        rule = (
+            "zero_gpu_max_cpu_per_node" if gpus == 0 else "gpus_per_task × cpu_per_gpu"
+        )
         return (
             f"refusing Clusterx run: {cpus:g} CPU exceeds the per-task limit "
             f"{maximum:g} for {gpus:g} GPU ({rule})"
         )
     memory_maximum = zero_gpu_max_memory if gpus == 0 else gpus * memory_per_gpu
     if memory > memory_maximum:
-        rule = "zero_gpu_max_memory_gib_per_node" if gpus == 0 else "gpus_per_task × memory_gib_per_gpu"
+        rule = (
+            "zero_gpu_max_memory_gib_per_node"
+            if gpus == 0
+            else "gpus_per_task × memory_gib_per_gpu"
+        )
         return (
             f"refusing Clusterx run: {memory:g} GiB memory exceeds the per-task limit "
             f"{memory_maximum:g} GiB for {gpus:g} GPU ({rule})"
@@ -221,7 +263,9 @@ def _unsafe_shell_command(clusterx_args: list[str]) -> tuple[str, str] | None:
     return None
 
 
-def _configured_cluster_user(endpoint: str, explicit: str | None, path: Path) -> str | None:
+def _configured_cluster_user(
+    endpoint: str, explicit: str | None, path: Path
+) -> str | None:
     if explicit is not None and explicit.strip():
         return explicit.strip()
     configured = os.environ.get(CLUSTERX_USER_ENV, "").strip()
@@ -230,131 +274,66 @@ def _configured_cluster_user(endpoint: str, explicit: str | None, path: Path) ->
     if not path.is_file():
         return None
     if path.is_symlink():
-        raise ValueError(f"cluster user identity configuration must not be a symlink: {path}")
+        raise ValueError(
+            f"cluster user identity configuration must not be a symlink: {path}"
+        )
     mode = path.stat().st_mode & 0o777
     if mode & 0o077:
-        raise ValueError(f"cluster user identity configuration permissions are unsafe: {path}; require 600")
+        raise ValueError(
+            f"cluster user identity configuration permissions are unsafe: {path}; require 600"
+        )
     payload = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict) or payload.get("schema_version") != 1:
-        raise ValueError("cluster user identity configuration must have schema_version 1")
+        raise ValueError(
+            "cluster user identity configuration must have schema_version 1"
+        )
     users = payload.get("cluster_users")
     if not isinstance(users, dict):
-        raise ValueError("cluster user identity configuration must contain cluster_users")
+        raise ValueError(
+            "cluster user identity configuration must contain cluster_users"
+        )
     value = users.get(endpoint.rstrip("/"))
     return str(value).strip() if value is not None and str(value).strip() else None
 
 
-def _monitor_request(endpoint: str, user: str | None = None) -> dict[str, object]:
-    params = {} if user is None else {"user": user}
-    response = requests.get(
-        endpoint.rstrip("/") + "/api/v1/access/nodes",
-        params=params, timeout=(5, 20), proxies={"http": "", "https": ""},
+def _option(args, names, default=None):
+    value = default
+    for i, arg in enumerate(args[1:], 1):
+        if arg == "--":
+            break
+        for name in names:
+            if arg == name:
+                if i + 1 >= len(args):
+                    raise ValueError(f"{name} requires a value")
+                value = args[i + 1]
+            elif arg.startswith(name + "="):
+                value = arg[len(name) + 1 :]
+            elif len(name) == 2 and arg.startswith(name):
+                value = arg[2:]
+    return value
+
+
+def _summary(args, board, user, info):
+    nodes = int(_option(args, ("--num-nodes", "-N"), "1"))
+    if nodes <= 0:
+        raise ValueError("--num-nodes must be positive")
+    gpu = int(Decimal(_resource_option(args, "--gpus-per-task", "0")))
+    cpu = float(_resource_option(args, "--cpus-per-task", "4"))
+    memory = float(_memory_gib(_resource_option(args, "--memory-per-task", "10")))
+    result = dict(
+        nodes=nodes, gpu=gpu * nodes, cpu=cpu * nodes, memory_gib=memory * nodes
     )
-    if response.status_code >= 400:
-        raise RuntimeError(f"monitor returned HTTP {response.status_code}")
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise RuntimeError("monitor returned invalid access response")
-    return payload
-
-
-def _monitor_snapshot(endpoint: str) -> dict[str, object]:
-    response = requests.get(
-        endpoint.rstrip("/") + "/api/v1/snapshots/latest", timeout=(5, 20),
-        proxies={"http": "", "https": ""},
-    )
-    if response.status_code >= 400:
-        raise RuntimeError(f"monitor returned HTTP {response.status_code}")
-    payload = response.json()
-    if not isinstance(payload, dict):
-        raise RuntimeError("monitor returned invalid snapshot response")
-    return payload
-
-
-def _placement_values(clusterx_args: list[str], name: str) -> set[str]:
-    raw = _resource_option(clusterx_args, name, "")
-    return {item.strip() for item in raw.split(",") if item.strip()}
-
-
-def _hostname_from_ip(value: object) -> str | None:
-    raw = str(value or "").strip()
-    if not raw:
-        return None
-    try:
-        address = ip_address(raw)
-    except ValueError:
-        return None
-    if not isinstance(address, IPv4Address):
-        return None
-    return "host-" + str(address).replace(".", "-")
-
-
-def _monitor_node_hostname(node: dict[str, object]) -> str | None:
-    hostname = str(node.get("hostname") or "").strip()
-    if hostname.startswith("host-") and hostname == hostname.lower():
-        hostname_ip = hostname.removeprefix("host-").replace("-", ".")
-        if _hostname_from_ip(hostname_ip) == hostname:
-            return hostname
-    derived = _hostname_from_ip(node.get("host_ip"))
-    return derived
-
-
-def _check_node_policy(
-    clusterx_args: list[str], *, explicit_user: str | None,
-    identity_path: Path,
-) -> str | None:
-    if not clusterx_args or clusterx_args[0] != "run":
-        return None
-    endpoint = os.environ.get(MONITOR_URL_ENV, "").strip()
-    if not endpoint:
-        return None
-    try:
-        state = _monitor_snapshot(endpoint)
-        allocation = state.get("node_allocation") or {}
-        if not isinstance(allocation, dict) or not allocation.get("enabled"):
-            return None
-        user = _configured_cluster_user(endpoint, explicit_user, identity_path)
-        if not user:
-            return "node allocation is enabled but no cluster user was provided; pass --cluster-user or configure identity.yaml"
-        access = _monitor_request(endpoint, user)
-        owned = {
-            hostname for node in (access.get("nodes") or [])
-            if isinstance(node, dict) and (hostname := _monitor_node_hostname(node))
-        }
-        include = _placement_values(clusterx_args, "--include")
-        exclude = _placement_values(clusterx_args, "--exclude")
-        wrong_case = sorted(
-            value for value in include | exclude
-            if value != value.lower() and value.lower().startswith("host-")
-        )
-        if wrong_case:
-            print(
-                "warning: Clusterx hostnames are case-sensitive and must be lowercase; use: "
-                + ", ".join(value.lower() for value in wrong_case),
-                file=sys.stderr,
+    if board and info.get("target_match") is True:
+        try:
+            result = pt.estimate(
+                board, user.lower() if user else None, nodes, gpu, cpu, memory
             )
-        elif include and not include.intersection(owned):
-            print(
-                "warning: explicit --include does not contain any hostname in the "
-                f"{access.get('identity', {}).get('group', 'resolved')} owned pool; "
-                f"owned hostnames: {', '.join(sorted(owned)) or '-'}",
-                file=sys.stderr,
-            )
-        elif exclude and owned.intersection(exclude):
-            print(
-                "warning: explicit --exclude removes nodes from the resolved group-owned pool: "
-                + ", ".join(sorted(owned.intersection(exclude))),
-                file=sys.stderr,
-            )
-        elif not include:
-            print(
-                "node policy recommendation: owned hostnames="
-                + (", ".join(sorted(owned)) or "-"),
-                file=sys.stderr,
-            )
-    except (OSError, ValueError, RuntimeError, requests.RequestException, yaml.YAMLError) as error:
-        print(f"warning: node policy check unavailable; continuing without placement constraint: {error}", file=sys.stderr)
-    return None
+            result["generated_at"] = board["generated_at"]
+        except (KeyError, TypeError, AttributeError):
+            result["advisory"] = "Monitor 数据不完整，跳过余量估算"
+    elif info.get("configured"):
+        result["advisory"] = "Monitor 不可用或目标队列未匹配，跳过余量估算"
+    return result
 
 
 def main() -> int:
@@ -365,8 +344,17 @@ def main() -> int:
         "--resource-policy",
         help="Explicit local resource policy; overrides Monitor and environment policies",
     )
-    parser.add_argument("--cluster-user", help="explicit Clusterx workload owner used for node policy checks")
-    parser.add_argument("--identity-config", default=str(DEFAULT_IDENTITY_CONFIG), help="local cluster user identity mapping")
+    parser.add_argument("--cluster-user", help="Clusterx account for group estimates")
+    parser.add_argument(
+        "--identity-config",
+        default=str(DEFAULT_IDENTITY_CONFIG),
+        help="local cluster user identity mapping",
+    )
+    parser.add_argument(
+        "--preview",
+        action="store_true",
+        help="Validate a run and return a JSON resource summary without invoking Clusterx",
+    )
     parser.add_argument("clusterx_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
 
@@ -390,33 +378,8 @@ def main() -> int:
         )
         return 2
 
-    if clusterx_args[0] == "run":
-        try:
-            limits, policy_source = _resolve_training_policy(args.resource_policy)
-        except ValueError as error:
-            print(str(error), file=sys.stderr)
-            return 2
-        print(f"resource policy source: {policy_source}", file=sys.stderr)
-        if os.environ.get(MONITOR_URL_ENV, "").strip() and policy_source != "Monitor" and policy_source != "explicit --resource-policy":
-            print("warning: Monitor policy unavailable or invalid; using local resource policy", file=sys.stderr)
-        resource_error = _validate_training_resources(clusterx_args, limits)
-        if resource_error is not None:
-            print(resource_error, file=sys.stderr)
-            return 2
-
-    node_policy_error = _check_node_policy(
-        clusterx_args, explicit_user=args.cluster_user,
-        identity_path=Path(args.identity_config).expanduser(),
-    )
-    if node_policy_error is not None:
-        print(node_policy_error, file=sys.stderr)
-        return 2
-
-    binary = shutil.which("clusterx")
-    if not binary:
-        print("clusterx is not installed or not on PATH", file=sys.stderr)
-        return 2
-
+    if args.preview and clusterx_args[0] != "run":
+        parser.error("--preview applies to run only")
     selection = resolve_config(explicit=args.config, cwd=args.cwd)
     inspection = inspect_config(selection)
     if not inspection["exists"]:
@@ -432,6 +395,56 @@ def main() -> int:
         )
         return 2
 
+    if clusterx_args[0] == "run":
+        endpoint = os.environ.get(MONITOR_URL_ENV, "").strip()
+        try:
+            user = (
+                _configured_cluster_user(
+                    endpoint, args.cluster_user, Path(args.identity_config).expanduser()
+                )
+                if endpoint
+                else None
+            )
+        except (OSError, ValueError, yaml.YAMLError):
+            user = None
+            print(
+                "warning: identity unavailable, skipping group estimate",
+                file=sys.stderr,
+            )
+        try:
+            cluster = _option(clusterx_args, ("--cluster-name", "-C"))
+            queue = _option(clusterx_args, ("--queue", "--partition", "-q", "-p"))
+            info, board = advice.inspect_target(
+                endpoint, selection.path, user, cluster, queue
+            )
+            limits, source = _resolve_training_policy(
+                args.resource_policy, environment=advice.policy_env(info)
+            )
+            print(f"resource policy source: {source}", file=sys.stderr)
+            if endpoint and source not in ("Monitor", "explicit --resource-policy"):
+                print(
+                    "warning: Monitor policy unavailable, invalid or unmatched; using local resource policy",
+                    file=sys.stderr,
+                )
+            error = _validate_training_resources(clusterx_args, limits)
+            if error:
+                raise ValueError(error)
+            summary = _summary(clusterx_args, board, user, info)
+            summary["policy_source"] = source
+            if args.preview:
+                print(json.dumps(summary, ensure_ascii=False))
+                return 0
+            print(
+                "resource estimate: " + json.dumps(summary, ensure_ascii=False),
+                file=sys.stderr,
+            )
+        except (ValueError, InvalidOperation, OverflowError) as error:
+            print(redact(str(error)), file=sys.stderr)
+            return 2
+    binary = shutil.which("clusterx")
+    if not binary:
+        print("clusterx is not installed or not on PATH", file=sys.stderr)
+        return 2
     print(
         f"Clusterx config: {selection.source} ({selection.path})",
         file=sys.stderr,

@@ -469,7 +469,7 @@ class PolicyTests(unittest.TestCase):
         ]
         result = apply_policy(
             snapshot([node(f"n{index}", 1) for index in range(1, 8)], items),
-            self.policy,
+            self.policy.model_copy(update={"development": self.policy.development.model_copy(update={"max_instances_per_user": 1})}),
         )
         users = {item["user"]: item for item in result["users"]}
         alice = users["alice"]
@@ -1946,7 +1946,7 @@ class SkillCliTests(unittest.TestCase):
 
     def test_workload_table_includes_resource_totals_and_basis(self):
         with mock.patch.dict("os.environ", {"COLUMNS": "240"}):
-            rendered = self.module._render_table([{
+            rendered = self.module.output._render_table([{
                 "workload_name": "train", "total_gpu": 2, "total_cpu": 8,
                 "total_memory_gib": 200, "resource_basis": "requested",
                 "priority": "HIGH", "resource_create_time": "2026-08-14T07:55:00Z",
@@ -1963,7 +1963,7 @@ class SkillCliTests(unittest.TestCase):
 
     def test_group_table_shows_independent_unlimited_quotas(self):
         with mock.patch.dict("os.environ", {"COLUMNS": "240"}):
-            rendered = self.module._render_table([{
+            rendered = self.module.output._render_table([{
                 "group": "team", "status": "compliant", "gpu_quota": 8,
                 "cpu_quota": None, "memory_quota_gib": None, "allocated_gpu": 1,
             }], no_color=True)
@@ -1973,7 +1973,7 @@ class SkillCliTests(unittest.TestCase):
 
     def test_node_table_includes_clusterx_hostname_and_host_ip(self):
         with mock.patch.dict("os.environ", {"COLUMNS": "240"}):
-            rendered = self.module._render_table([{
+            rendered = self.module.output._render_table([{
                 "node": "ecp-node-a", "hostname": "host-10-140-62-215",
                 "host_ip": "10.140.62.215", "state": "RUNNING",
             }], no_color=True)
@@ -2009,43 +2009,10 @@ class SkillCliTests(unittest.TestCase):
             self.module.build_parser().parse_args(["nodes", "--fail-on", "violation"])
         self.assertEqual(raised.exception.code, 2)
 
-    def test_nodes_mine_calls_public_explicit_user_access_endpoint(self):
-        access = {
-            "node_allocation": {"enabled": True, "access_scope": "group-owned"},
-            "identity": {"group": "example-team", "status": "assigned"},
-            "nodes": [{"node": "n1", "assigned_group": "example-team"}],
-        }
-        with mock.patch.dict(os.environ, {"CLUSTERX_MONITOR_URL": ""}), mock.patch.object(self.module, "_request", return_value=access) as request, mock.patch.object(
-            sys, "argv", ["monitor_cli.py", "nodes", "--mine", "--user", "alice", "--format", "json"],
-        ), mock.patch("sys.stdout"):
-            self.assertEqual(self.module.main(), 0)
-        self.assertEqual(request.call_args.args[:3], ("http://127.0.0.1:8765", "GET", "/api/v1/access/nodes"))
-        self.assertEqual(request.call_args.kwargs["params"], {"user": "alice"})
-
-    def test_nodes_mine_keeps_all_access_when_node_policy_is_disabled(self):
-        access = {
-            "node_allocation": {"enabled": False, "access_scope": "all"},
-            "identity": {"status": "not-required"},
-            "nodes": [{"node": "n1"}, {"node": "n2"}],
-        }
-        with mock.patch.object(self.module, "_request", return_value=access), mock.patch.object(
-            sys, "argv", ["monitor_cli.py", "nodes", "--mine", "--format", "json"],
-        ), mock.patch("sys.stdout"):
-            self.assertEqual(self.module.main(), 0)
-
-    def test_nodes_mine_reads_cluster_user_environment_when_flag_is_omitted(self):
-        access = {
-            "node_allocation": {"enabled": True, "access_scope": "group-owned"},
-            "identity": {"group": "example-team", "status": "assigned"},
-            "nodes": [{"node": "n1", "assigned_group": "example-team"}],
-        }
-        with mock.patch.dict(
-            os.environ, {"CLUSTERX_MONITOR_URL": "", "CLUSTERX_USER": "env-alice"},
-        ), mock.patch.object(self.module, "_request", return_value=access) as request, mock.patch.object(
-            sys, "argv", ["monitor_cli.py", "nodes", "--mine", "--format", "json"],
-        ), mock.patch("sys.stdout"):
-            self.assertEqual(self.module.main(), 0)
-        self.assertEqual(request.call_args.kwargs["params"], {"user": "env-alice"})
+    def test_nodes_mine_retired_before_network(self):
+        with mock.patch.object(self.module, "_request") as request, mock.patch("sys.stderr"), self.assertRaises(SystemExit):
+            self.module.build_parser().parse_args(["nodes","--mine"])
+        request.assert_not_called()
 
     def test_structured_finding_filters_and_fail_on(self):
         args = self.module.build_parser().parse_args([

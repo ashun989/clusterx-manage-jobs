@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "refresh_seconds": 30,
+  "refresh_seconds": 60,
   "telemetry_lookback_minutes": 5,
   "pending_pressure": {
     "min_wait_minutes": 10,
@@ -12,7 +12,8 @@
     "one_gpu_max_cpu_per_node": 14,
     "one_gpu_max_memory_gib_per_node": 240,
     "max_gpu": 1,
-    "one_gpu_max_runtime_hours": 72
+    "one_gpu_max_runtime_hours": 12,
+    "max_instances_per_user": 2
   },
   "training": {
     "cpu_per_gpu": 14,
@@ -32,5 +33,12 @@
     "gpu_memory_threshold_pct": 20,
     "gpu_power_limit_w": 400,
     "gpu_power_threshold_pct": 25
+  },
+  "inference": {
+    "cpu_per_gpu": null,
+    "memory_gib_per_gpu": null,
+    "compute_threshold_pct": null,
+    "memory_threshold_pct": null,
+    "power_threshold_pct": null
   }
 }

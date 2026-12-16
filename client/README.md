@@ -9,8 +9,17 @@ entrypoints.
 ## Installation
 
 ```bash
-python3 -m pip install clusterx-monitor-cli
+python3 -m pip install --upgrade /path/to/clusterx_monitor_cli-<version>-py3-none-any.whl
+clusterx-monitor-cli --version
 ```
+
+Build locally with `python3 -m build client` from the repository root.
+For a source checkout, `python3 -m pip install --upgrade ./client` also works.
+Install the matching Skill archive into the agent's skills directory and
+check its VERSION. Keep the previous directory until validation succeeds.
+Use `status --format json` to verify the service version and snapshot.
+Run `clusterx-preflight --json` on the development machine to see client
+version, Monitor compatibility, target match, freshness and active policy.
 
 The Clusterx CLI remains an external prerequisite and is not installed by this
 package.
@@ -27,21 +36,34 @@ Set the shared service URL with `--endpoint` or `CLUSTERX_MONITOR_URL`:
 ```bash
 export CLUSTERX_MONITOR_URL=https://monitor.example
 clusterx-monitor-cli status --format json
-clusterx-monitor-cli overview
+export CLUSTERX_USER=alice
+clusterx-monitor-cli overview --fail-on stale
+clusterx-monitor-cli queues
+clusterx-monitor-cli pool
+clusterx-monitor-cli me --format json
 clusterx-monitor-cli groups --format json
-clusterx-monitor-cli workloads --user alice --format json
-clusterx-monitor-cli alerts
-clusterx-monitor-cli usage --hours 24 --group research --format json
+clusterx-monitor-cli users --group research
+clusterx-monitor-cli tasks --type inference
+clusterx-monitor-cli tasks --queue spot
+clusterx-monitor-cli pending --mine
+clusterx-monitor-cli diagnose <job-id>
+clusterx-monitor-cli alerts --mine
+clusterx-monitor-cli usage --days 7 --user alice --queue elastic
+clusterx-monitor-cli usage --hours 24 --group research --queue spot --format json
 ```
 
-The elastic service exposes GPU targets and observed worker placements.
-`remaining_gpu` is quota headroom. There is no fixed group node inventory.
-Use the task's `stage` and `waiting_gpu` to distinguish initialization
-from a resource shortage. Group status `coordinate` is advisory.
+The Monitor CLI reads the cached PT API. Use JSON for all fields.
+The default history scope is elastic. Report coverage and sample start.
+A partial placement contributes only its missing cards to waiting demand.
+Shared-pool inventory and group soft targets cannot predict job start.
+`nodes` shows observed Worker placements. Use `tasks --mine` to filter
+your tasks. Fixed node ownership is retired.
 
-Monitor CLI only reads the Server API. Service-unavailable and stale-snapshot
-conditions are reported through the CLI exit status and never trigger a direct
-Clusterx fallback.
+## Exit codes
+
+0 means success, 2 invalid input, 3 unavailable service, 4 a matching
+`--fail-on` condition. Use `--fail-on stale` when checking capacity.
+The client never scans the platform as a fallback.
 
 ## Clusterx wrapper
 
@@ -53,10 +75,14 @@ clusterx-preflight --cwd <project> --tmpdir <shared-tmpdir>
 clusterx-exec --cwd <project> -- list
 clusterx-exec --cwd <project> -- get-job <job-id> --workers
 clusterx-exec --cwd <project> -- log <job-id> --worker <worker-name>
-clusterx-exec --cwd <project> --cluster-user <name> -- run <arguments>
+clusterx-exec --cwd <project> --cluster-user <name> --preview -- run <arguments>
+clusterx-exec --cwd <project> -- run <arguments>
 ```
 
-The wrapper leaves explicit placement arguments unchanged. Elastic users do not need a node owner identity.
+The preview validates resources without invoking Clusterx. A live run repeats
+validation and preserves explicit placement and mount flags. Supply `--cluster-user`
+or `CLUSTERX_USER` for projected group allocation. Missing capacity or soft
+target excess is advisory. The wrapper skips estimates for unverified targets.
 
 Training resource checks use the effective Monitor policy when
 `CLUSTERX_MONITOR_URL` is configured and the public policy is available. An

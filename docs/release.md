@@ -34,3 +34,13 @@ python3 scripts/package_skill.py --output-dir dist/skill
 The Skill archive contains documentation, references, agents metadata and
 assets only. The Client package is the sole owner of the Monitor CLI and
 Clusterx wrapper runtime code.
+
+## PT defaults and upgrades
+
+Edit `config/resource-policy.defaults.json` and run
+`python3 scripts/sync_resource_policy.py`. Version checks reject either
+generated asset drifting from its source. Keep private policies outside Git.
+Build a Client wheel and the matching Skill archive. Verify the SHA-256,
+install the wheel in a clean environment, and validate `--version`, `status`,
+`overview`, and `clusterx-exec --preview` before switching launchers.
+Keep the old launcher directory and Skill available for rollback.

@@ -153,25 +153,8 @@ Node-list pagination options do not change Prometheus queries.
 
 ## Monitoring service client
 
-Set `CLUSTERX_MONITOR_URL` to the shared v3 service origin. Run
-`clusterx-monitor-cli overview --format json` for quota and telemetry,
-`clusterx-monitor-cli groups` for sharing and `clusterx-monitor-cli workloads --user alice`
-for active and waiting tasks. Alerts are available with `clusterx-monitor-cli alerts`.
-The service observes one elastic GPU queue. A worker with an assignment
-counts towards the group's usage even if the job is still initializing.
-Only the unmet request counts towards waiting demand. No physical node pool
-or scheduling plan is available. Use the dashboard to manage subscriptions.
-
-Each query reads a cached snapshot. Exit status `0` means success, `2`
-invalid input, `3` service unavailable, `4` a matching `--fail-on` condition,
-and `130` interruption. Use `--fail-on stale` to check snapshot freshness.
-
-GPU compute, memory and power telemetry have separate coverage counts.
-A missing measurement is unknown. During the warming-up interval, historical
-utilization checks are deferred. Query low activity with
-`clusterx-monitor-cli workloads --finding-category utilization --finding-code utilization.low_gpu_activity --format json`.
-Resources without clear ownership are never claimed as releasable. The
-legacy `min-workloads` planning strategy is unavailable for elastic queues.
+See [Monitor queries](monitoring.md) for queue, account, task and history
+commands and [troubleshooting](troubleshooting.md) for partial placement.
 
 ## Query and stop
 

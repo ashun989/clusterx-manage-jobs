@@ -21,6 +21,13 @@ except ImportError:  # pragma: no cover - supports direct local script execution
     from redact import redact
 
 
+if __package__:
+    from . import advice, clusterx_exec
+    from .version import VERSION
+else:
+    import advice, clusterx_exec
+    from version import VERSION
+
 TESTED_CLUSTERX_VERSION = "2026.10.19"
 MINIMUM_PYTHON = (3, 10)
 REQUIRED_KEYS = {
@@ -56,6 +63,8 @@ def main() -> int:
         "--config",
         help="Explicit Clusterx YAML path; values are never printed",
     )
+    parser.add_argument("--user", help="PT account for membership checks")
+    parser.add_argument("--resource-policy")
     parser.add_argument("--cwd", help="Project directory used for local discovery")
     parser.add_argument("--tmpdir", help="Shared Clusterx command-script directory")
     parser.add_argument("--json", action="store_true", dest="as_json")
@@ -76,9 +85,7 @@ def main() -> int:
     config = selection.path
     config_check = inspect_config(selection)
     checks["config"] = config_check
-    config_ok = bool(
-        config_check["exists"] and config_check["permissions_safe"]
-    )
+    config_ok = bool(config_check["exists"] and config_check["permissions_safe"])
     if config_ok:
         keys = config_keys(config)
         config_check["missing_keys"] = sorted(REQUIRED_KEYS - keys)
@@ -107,13 +114,18 @@ def main() -> int:
             result["ok"] = False
         else:
             checks["clusterx"]["version_ok"] = version.returncode == 0  # type: ignore[index]
-            version_lines = redact(version.stdout or version.stderr).strip().splitlines()[:1]
+            version_lines = (
+                redact(version.stdout or version.stderr).strip().splitlines()[:1]
+            )
             checks["clusterx"]["version"] = version_lines  # type: ignore[index]
             version_text = version_lines[0] if version_lines else ""
             checks["clusterx"]["tested_version"] = TESTED_CLUSTERX_VERSION  # type: ignore[index]
-            version_matches = bool(re.search(
-                rf"(?<![\d.]){re.escape(TESTED_CLUSTERX_VERSION)}(?![\d.])", version_text,
-            ))
+            version_matches = bool(
+                re.search(
+                    rf"(?<![\d.]){re.escape(TESTED_CLUSTERX_VERSION)}(?![\d.])",
+                    version_text,
+                )
+            )
             checks["clusterx"]["compatibility"] = (  # type: ignore[index]
                 "tested"
                 if version_matches
@@ -126,6 +138,45 @@ def main() -> int:
     else:
         checks["clusterx"]["version_skipped"] = "configuration is unavailable or unsafe"  # type: ignore[index]
 
+    endpoint = os.environ.get("CLUSTERX_MONITOR_URL", "").strip()
+    user = args.user or os.environ.get("CLUSTERX_USER", "").strip()
+    checks["client_version"] = VERSION
+    monitor, _ = advice.inspect_target(
+        endpoint, config if config_ok else None, user, check_version=True
+    )
+    checks["monitor"] = monitor
+    try:
+        limits, source = clusterx_exec._resolve_training_policy(
+            args.resource_policy, environment=advice.policy_env(monitor)
+        )
+        checks["training_policy"] = dict(
+            source=source,
+            valid=True,
+            limits=dict(
+                zip(
+                    (
+                        "cpu_per_gpu",
+                        "memory_gib_per_gpu",
+                        "zero_gpu_max_cpu_per_node",
+                        "zero_gpu_max_memory_gib_per_node",
+                    ),
+                    map(float, limits),
+                )
+            ),
+        )
+        monitor["degraded"] = bool(
+            endpoint
+            and (
+                not monitor.get("available")
+                or monitor.get("target_match") is not True
+                or monitor.get("stale")
+                or not monitor.get("complete")
+                or source not in ("Monitor", "explicit --resource-policy")
+            )
+        )
+    except ValueError:
+        checks["training_policy"] = dict(valid=False)
+        result["ok"] = False
     if args.tmpdir:
         tmpdir = Path(args.tmpdir).expanduser()
         tmp_check = {

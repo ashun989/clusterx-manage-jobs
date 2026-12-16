@@ -185,7 +185,7 @@ class MonitorApiTests(unittest.TestCase):
         )
         self.assertNotIn("members", public_policy["groups"]["example-team"])
         self.assertNotIn("alice", policy_response.text)
-        self.assertEqual(public_policy["development"]["max_instances_per_user"], 1)
+        self.assertEqual(public_policy["development"]["max_instances_per_user"], 2)
         rule_codes = {item["code"] for item in policy_response.json()["rule_catalog"]}
         self.assertIn("utilization.low_gpu_activity", rule_codes)
         self.assertIn("quota.development.instances_per_user", rule_codes)
@@ -525,7 +525,7 @@ class MonitorApiTests(unittest.TestCase):
             headers={"Origin": "http://testserver", "X-CSRF-Token": csrf},
         )
         self.assertEqual(rolled_back.status_code, 200, rolled_back.text)
-        self.assertEqual(json.loads(rolled_back.json()["resource"]["text"])["refresh_seconds"], 30)
+        self.assertEqual(json.loads(rolled_back.json()["resource"]["text"])["refresh_seconds"], json.loads(private["resource"]["text"])["refresh_seconds"])
         self.assertEqual(rolled_back.json()["audit"][0]["action"], "rollback")
         audit = self.policy.audit_path.read_text(encoding="utf-8")
         self.assertIn('"actor": "admin"', audit)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clusterx-monitor-cli"
-version = "4.0.0"
+version = "5.0.0"
 description = "Clusterx Monitor and safe Clusterx user client"
 requires-python = ">=3.10"
 dependencies = [
