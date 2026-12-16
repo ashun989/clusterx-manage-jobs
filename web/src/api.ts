@@ -7,14 +7,22 @@ export class ApiError extends Error {
   }
 }
 
-const configuredBase = typeof window !== "undefined"
-  ? window.__CLUSTERX_MONITOR_CONFIG__?.apiBaseUrl
-  : "";
+const configuredBase =
+  typeof window !== "undefined"
+    ? window.__CLUSTERX_MONITOR_CONFIG__?.apiBaseUrl
+    : "";
 const apiBase = (configuredBase ?? "").trim().replace(/\/$/, "");
 export const monitorApiUrl = (path: string) => `${apiBase}/api/v1${path}`;
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(monitorApiUrl(path), { credentials: "include", ...init });
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has("demo"))
+    return (await import("./mock")).mock(path) as T;
+  const timeout = AbortSignal.timeout(15000);
+  const response = await fetch(monitorApiUrl(path), {
+    credentials: "include",
+    ...init,
+    signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+  });
   if (!response.ok) {
     let message = response.statusText;
     try {
@@ -27,4 +35,5 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-export const errorMessage = (value: unknown) => value instanceof Error ? value.message : String(value);
+export const errorMessage = (value: unknown) =>
+  value instanceof Error ? value.message : String(value);

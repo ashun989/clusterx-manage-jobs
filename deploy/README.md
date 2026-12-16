@@ -120,3 +120,36 @@ For an isolated test instance, set a loopback origin, use a separate private
 directory and start the worker with `run --simulate --notifications-dir PATH`.
 The worker records queue items as simulated without contacting SMTP. A
 simulated process can omit both the SMTP configuration and the Clusterx profile.
+
+## PT Monitor 4 operations
+
+Keep state in `$project/.clusterx-monitor/elastic-v3` when upgrading an elastic v3
+installation. Keep the existing private configuration, history, mailbox database
+and keys. Take an online SQLite backup before upgrading. Each immutable release
+under `$project/.clusterx-monitor/releases/<release>` contains `python/clusterx_monitor`,
+`web/` from the Vite build, `deploy/`, and a sha256sum manifest called `checksums`.
+
+Install `deploy/monitor` as `monitor-control` and customize
+`deploy/start.example.sh` as `start.sh` in the state directory, both mode 700.
+Write the initial release basename to `release`. Run these commands there.
+
+```bash
+./start.sh start
+./start.sh doctor
+./start.sh status
+./start.sh logs serve
+./start.sh logs notifications
+./start.sh restart
+./start.sh upgrade 4.0.1-elastic
+./start.sh rollback
+./start.sh stop
+```
+
+After a DNAT change set `PT_MONITOR_PUBLIC_URL` in the private start script,
+restart both sessions and check the public URL from the user network. The
+controller derives the allowed host and updates the private mail origin.
+Existing clients must use the new URL. The doctor checks the local listener,
+trusted Host, checksum manifest, worker lock and readiness. A tmux supervisor
+restarts a failed process. A full machine restart requires running the start
+script again or arranging for it to run at boot. The controller retains the
+previous release name and never replaces the history database on rollback.

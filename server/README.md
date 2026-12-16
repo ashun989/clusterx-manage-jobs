@@ -92,7 +92,11 @@ for Docker and systemd templates.
 - `/readyz`: snapshot readiness;
 - `/metrics`: Prometheus text metrics;
 - `/api/v1/...`: snapshots, policy, history, access and administration APIs;
-- Placement plans and node access queries return HTTP 410 for elastic snapshots.
+- Fixed node access returns HTTP 410. The placement solver and plan routes have been removed.
+- `GET /api/v1/dashboard` serves a cached board summary with an ETag.
+- `GET /api/v1/task/{uid}?snapshot_id=...` pins worker and card details to a retained snapshot.
+- `GET /api/v1/analytics?start=...&end=...&scope=group&name=...` accepts Unix seconds,
+  a queue, group or user scope and up to 31 days. Omit name for queue scope.
 
 - `/api/v1/events`: snapshot update stream.
 
@@ -155,3 +159,25 @@ Run the simulated HTTP, mail, lifecycle and privacy example with
 `python -m pytest -q tests/test_notifications.py`. It uses temporary private
 SQLite data, fake mailbox addresses and simulated SMTP. See the deployment guide
 for running the background worker in simulation mode.
+
+## V4 data flow
+
+The PT process uses `clusterx.py` for SDK calls, `elastic.py` for inventory,
+`rules.py` and `sharing.py` for policy, `runtime.py` for refresh, and
+`dashboard.py` for the typed board projection. Legacy collector and reserved
+evaluation are isolated for historical regression tests. No solver is installed.
+The board publishes one encoded summary per snapshot. SSE clients receive a
+snapshot identifier and periodic health events. Reconnects can reuse the ETag.
+
+The local SQLite history upgrade is additive. Back up live SQLite files with the
+SQLite backup API. Keep history private because it now contains account and group
+identifiers and task UID transitions. No log content is stored. Usage samples
+cascade when their point expires. Reading v3 points provides queue trends only.
+GPU hours integrate the previous sample for up to two poll periods, clipped to
+the query window. Utilization is weighted by reporting cards and sample duration.
+Incomplete attribution excludes the group and user sample. The wait distribution
+counts the longest observed wait per sample. These are operational estimates.
+The default retention is 30 days subject to point and size limits.
+
+To benchmark an isolated instance listening on loopback port 18765, run
+`python scripts/bench_preview.py`. The script requests only local read endpoints.

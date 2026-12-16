@@ -79,7 +79,8 @@ else:  # pragma: no cover - dependency installation is tested in CI
 
 from clusterx_monitor import __version__
 from clusterx_monitor.auth import AdminAuth, initialize_auth_config
-from clusterx_monitor.policy import PolicyManager, apply_policy, load_policy
+from clusterx_monitor.policy import PolicyManager, load_policy
+from clusterx_monitor.reserved import apply_policy
 from clusterx_monitor.service import MonitorRuntime, create_app
 
 
@@ -145,7 +146,6 @@ class MonitorApiTests(unittest.TestCase):
         self.app = create_app(self.runtime, static_dir=Path(self.temp.name) / "missing", auth=self.auth)
 
     def tearDown(self):
-        self.runtime.executor.shutdown(wait=False, cancel_futures=True)
         self.temp.cleanup()
 
     def test_status_snapshot_policy_and_read_only_routes(self):
@@ -308,45 +308,10 @@ class MonitorApiTests(unittest.TestCase):
             400,
         )
 
-    def test_plan_is_pinned_to_snapshot_and_cached(self):
-        client = TestClient(self.app)
-        body = {
-            "snapshot_id": "api-snapshot",
-            "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented",
-            "alternatives": 1, "search_seconds": 1, "filters": {},
-        }
-        first = client.post("/api/v1/plans", json=body)
-        self.assertEqual(first.status_code, 200)
-        first_payload = first.json()
-        self.assertEqual(first_payload["snapshot_id"], "api-snapshot")
-        self.assertEqual(first_payload["solver"]["backend"], "cp-sat")
-        self.assertEqual(first_payload["strategy_results"][0]["status"], "OPTIMAL")
-        self.assertEqual(first_payload["candidate_selection"]["node_ownership_scope"], "all")
-        self.assertEqual(first_payload["candidate_selection"]["placement_relation_scope"], "any")
-        self.assertEqual(first_payload["candidate_selection"]["finding_categories"], [])
-        self.assertEqual(first_payload["candidate_selection"]["finding_codes"], [])
-        self.assertEqual(first_payload["candidate_selection"]["finding_tags"], [])
-        second = client.post("/api/v1/plans", json=body).json()
-        self.assertTrue(second["cache_hit"])
-        missing = dict(body, snapshot_id="missing")
-        self.assertEqual(client.post("/api/v1/plans", json=missing).status_code, 404)
-
-    def test_plan_rejects_ownership_filters_when_node_allocation_is_disabled(self):
-        client = TestClient(self.app)
-        body = {
-            "snapshot_id": "api-snapshot",
-            "target": {"nodes": 1, "gpus_per_node": 8},
-            "filters": {
-                "groups": ["example-team"],
-                "node_owner_groups": ["example-team"],
-                "candidate_node_scope": "selected_group_nodes",
-                "placement_relation_scope": "foreign_only",
-            },
-        }
-        response = client.post("/api/v1/plans", json=body)
-        self.assertEqual(response.status_code, 422)
-        self.assertIn("node allocation is disabled", response.json()["detail"])
+    def test_reserved_planners_are_not_exposed(self):
+        paths = self.app.openapi()["paths"]
+        self.assertNotIn("/api/v1/plans",paths)
+        self.assertNotIn("/api/v1/admin/node-allocation/plans",paths)
 
     def test_invalid_hot_reload_is_visible_in_snapshot(self):
         self.policy.group_path.write_text("groups: [broken]", encoding="utf-8")
@@ -365,7 +330,7 @@ class MonitorApiTests(unittest.TestCase):
             self.assertEqual(collector.calls, 2)
             self.assertIn("one retry was used", latest["warnings"][0])
         finally:
-            runtime.executor.shutdown(wait=False, cancel_futures=True)
+            asyncio.run(runtime.close())
 
     def test_refresh_discards_a_snapshot_collected_across_policy_revisions(self):
         class ChangingCollector:
@@ -391,7 +356,7 @@ class MonitorApiTests(unittest.TestCase):
             self.assertIsNotNone(runtime.snapshots.latest())
             self.assertEqual(collector.calls, 2)
         finally:
-            runtime.executor.shutdown(wait=False, cancel_futures=True)
+            asyncio.run(runtime.close())
 
     def test_built_frontend_routes_can_be_registered(self):
         static = Path(self.temp.name) / "static"
@@ -474,32 +439,6 @@ class MonitorApiTests(unittest.TestCase):
         )
         self.assertEqual(oversized_admin.status_code, 413)
 
-    def test_plan_coordinator_reuses_identical_work_and_rejects_other_work(self):
-        async def scenario():
-            started = asyncio.Event()
-            release = asyncio.Event()
-            calls = 0
-
-            async def compute():
-                nonlocal calls
-                calls += 1
-                started.set()
-                await release.wait()
-                return {"plans": []}
-
-            first = asyncio.create_task(self.runtime.coordinate_plan("same", compute))
-            await started.wait()
-            second = asyncio.create_task(self.runtime.coordinate_plan("same", compute))
-            with self.assertRaisesRegex(RuntimeError, "already being computed"):
-                await self.runtime.coordinate_plan("different", compute)
-            release.set()
-            first_result, second_result = await asyncio.gather(first, second)
-            self.assertEqual(calls, 1)
-            self.assertEqual(first_result, second_result)
-            self.assertIsNot(first_result, second_result)
-
-        asyncio.run(scenario())
-
     def test_admin_auth_csrf_private_read_and_atomic_resource_update(self):
         client = TestClient(self.app)
         unauthenticated = client.get("/api/v1/admin/config")
@@ -536,27 +475,6 @@ class MonitorApiTests(unittest.TestCase):
         saved_groups = yaml.safe_load(self.policy.group_path.read_text(encoding="utf-8"))
         self.assertTrue(saved_groups["node_allocation"]["enabled"])
         self.assertEqual(saved_groups["groups"]["example-team"]["nodes"], ["n1"])
-        current_groups = client.get("/api/v1/admin/config").json()
-        allocation_plan = client.post(
-            "/api/v1/admin/node-allocation/plans",
-            json={
-                "snapshot_id": "api-snapshot",
-                "groups_revision": current_groups["groups"]["revision"],
-                "search_seconds": 1,
-            },
-            headers={"Origin": "http://testserver", "X-CSRF-Token": csrf},
-        )
-        self.assertEqual(allocation_plan.status_code, 200, allocation_plan.text)
-        body = allocation_plan.json()
-        self.assertEqual([item["strategy"] for item in body["proposals"]], ["workload-first", "gpu-first", "user-first"])
-        self.assertTrue(all(item["feasible"] for item in body["proposals"]))
-        self.assertEqual(body["groups_revision"], current_groups["groups"]["revision"])
-        stale_plan = client.post(
-            "/api/v1/admin/node-allocation/plans",
-            json={"snapshot_id": "api-snapshot", "groups_revision": "stale"},
-            headers={"Origin": "http://testserver", "X-CSRF-Token": csrf},
-        )
-        self.assertEqual(stale_plan.status_code, 409)
         resource = json.loads(private["resource"]["text"])
         resource["refresh_seconds"] = 31
         resource["low_utilization"].update(gpu_power_limit_w=300, gpu_power_threshold_pct=25)
@@ -665,7 +583,7 @@ class MonitorApiTests(unittest.TestCase):
             self.assertEqual(missing_resource.stat().st_mode & 0o777, 0o600)
             self.assertEqual(missing_groups.stat().st_mode & 0o777, 0o600)
         finally:
-            runtime.executor.shutdown(wait=False, cancel_futures=True)
+            asyncio.run(runtime.close())
 
     def test_auth_can_be_initialized_after_service_start_without_anonymous_access(self):
         path = Path(self.temp.name) / "late-admin.yaml"

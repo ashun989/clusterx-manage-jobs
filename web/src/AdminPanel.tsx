@@ -1,6 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { monitorApiUrl } from "./api";
-import { nodeNameWithInternal, nodePrimaryLabel, nodeSecondaryLabel } from "./nodeIdentity";
 import { useDialogFocus } from "./useDialogFocus";
 
 type AdminSession = {
@@ -22,7 +21,6 @@ type AdminConfig = {
   groups_structured?: StructuredGroups | null;
   snapshot_id?: string | null;
   snapshot_generated_at?: string | null;
-  node_options?: AdminNode[];
   member_options?: string[];
 };
 
@@ -34,33 +32,6 @@ type StructuredGroups = { node_allocation: { enabled: boolean }; groups: Record<
 type DraftGroup = GroupDraft & { id: string; name: string };
 type GroupDraftState = { node_allocation: { enabled: boolean }; groups: DraftGroup[] };
 type DraftIssue = { id: string; groupId?: string; message: string };
-type AdminNode = { node: string; id: string; host_ip?: string; hostname?: string | null; state: string; total_gpu: number; allocated_gpu: number; assigned_group?: string | null };
-type PendingDemand = { group: string; resource: string; requested: number; assigned_capacity: number | null; shortfall: number | null };
-type AllocationProposal = {
-  strategy: "workload-first" | "gpu-first" | "user-first" | string;
-  status: string;
-  feasible: boolean;
-  groups: Record<string, GroupDraft>;
-  assignment: Array<{ node: string; group: string }>;
-  metrics: { affected_workloads: number | null; affected_gpu: number | null; affected_users: number | null };
-  pending_demand?: PendingDemand[];
-  pending_demand_complete?: boolean;
-  excluded_pending_workloads?: Array<{ workload_id: string; reason: string }>;
-  partial_pending_workloads?: Array<{ workload_id: string; reason: string }>;
-  capacity_coverage: Array<{ group: string; quota: number; assigned_gpu: number; deficit: number; covered: boolean }>;
-  capacity_deficits: Array<{ group: string; quota: number; assigned_gpu: number; deficit: number; covered: boolean }>;
-  diagnostics: string[];
-};
-type AllocationPlanResponse = {
-  snapshot_id: string;
-  groups_revision: string;
-  node_allocation_enabled: boolean;
-  superseded?: boolean;
-  cache_hit?: boolean;
-  proposals: AllocationProposal[];
-};
-const pendingDemandSummary = (item: PendingDemand) =>
-  `${item.group} ${item.resource} ${item.shortfall == null ? `容量未知（需求 ${item.requested}）` : `缺口 ${item.shortfall}/${item.requested}`}`;
 type EditorState = AdminFile & { dirty: boolean };
 const emptyEditor = (format: "json" | "yaml"): EditorState => ({ format, text: "", revision: "", parse_error: null, dirty: false });
 const editorFrom = (value: AdminFile): EditorState => ({ ...value, dirty: false });
@@ -223,21 +194,16 @@ function AssetPicker({
 }
 
 function GroupAllocationEditor({
-  elastic, draft, nodes, members, issues, activeGroupId, onSelectGroup, onChange, onSuggest, suggestionBusy,
+  draft, members, issues, activeGroupId, onSelectGroup, onChange,
 }: {
   elastic?:boolean;
   draft: GroupDraftState;
-  nodes: AdminNode[];
   members: string[];
   issues: DraftIssue[];
   activeGroupId: string | null;
   onSelectGroup: (id: string) => void;
   onChange: (value: GroupDraftState) => void;
-  onSuggest: () => void;
-  suggestionBusy: boolean;
 }) {
-  const nodeMap = new Map(nodes.map((node) => [node.node, node]));
-  const nodeOptions = [...new Set([...nodes.map((node) => node.node), ...draft.groups.flatMap((group) => group.nodes)])].sort();
   const memberOptions = [...new Set([...members, ...draft.groups.flatMap((group) => group.members)])].sort();
   const explicitMembers = new Set(draft.groups.filter((group) => group.name !== "default").flatMap((group) => group.members));
   const defaultMembers = memberOptions.filter((member) => !explicitMembers.has(member));
@@ -248,7 +214,6 @@ function GroupAllocationEditor({
     return result;
   };
   const memberOwners = owners("members");
-  const nodeOwners = owners("nodes");
   const groupIssues = (groupId: string) => issues.filter((issue) => issue.groupId === groupId);
   const updateGroup = (id: string, value: Partial<GroupDraft> & { name?: string }) => onChange({
     ...draft, groups: draft.groups.map((group) => group.id === id ? { ...group, ...value } : group),
@@ -273,29 +238,24 @@ function GroupAllocationEditor({
     if (activeGroupId === id) onSelectGroup(fallback.id);
   };
   return <div className="group-allocation-editor">
-    {!elastic&&<label className="allocation-toggle"><input type="checkbox" checked={draft.node_allocation.enabled} onChange={(event) => onChange({ ...draft, node_allocation: { enabled: event.target.checked } })} /><span>启用节点归属约束</span><small>{draft.node_allocation.enabled ? "启用后 Skill 提交前会检查组节点并产生 placement 告警。" : "关闭时所有 queue 节点可用，Skill 不添加节点限制。"}</small></label>}
-    <div className="admin-editor-actions"><button type="button" onClick={addGroup}>新增组</button>{!elastic&&<button type="button" onClick={onSuggest} disabled={suggestionBusy || !draft.groups.length || !nodes.length}>{suggestionBusy ? "计算冷启动方案…" : "计算冷启动分配建议"}</button>}</div>
+    <div className="admin-editor-actions"><button type="button" onClick={addGroup}>新增组</button></div>
     <div className="draft-editor-status"><b>{issues.length ? `草稿有 ${issues.length} 项待应用校验` : "草稿当前没有发现冲突"}</b><span>编辑不会立即写入配置，确认应用时才会提交。</span></div>
     <div className="group-editor-layout">
-      <nav className="group-list" aria-label="组列表">{draft.groups.map((group) => <button type="button" key={group.id} className={group.id === activeGroup?.id ? "active" : ""} onClick={() => onSelectGroup(group.id)}><span>{group.name || "未命名组"}</span><small>{group.name === "default" ? defaultMembers.length : group.members.length} 成员{!elastic&&" · "+group.nodes.length+" 节点"}{groupIssues(group.id).length ? ` · ${groupIssues(group.id).length} 项` : ""}</small></button>)}<button type="button" className="group-list-add" onClick={addGroup}>＋ 新增组</button></nav>
+      <nav className="group-list" aria-label="组列表">{draft.groups.map((group) => <button type="button" key={group.id} className={group.id === activeGroup?.id ? "active" : ""} onClick={() => onSelectGroup(group.id)}><span>{group.name || "未命名组"}</span><small>{group.name === "default" ? defaultMembers.length : group.members.length} 成员{groupIssues(group.id).length ? ` · ${groupIssues(group.id).length} 项` : ""}</small></button>)}<button type="button" className="group-list-add" onClick={addGroup}>＋ 新增组</button></nav>
       {activeGroup && <article className="group-edit-pane">
         <header><div><span className="eyebrow">Draft group</span><h4>{activeGroup.name || "未命名组"}</h4></div><button type="button" className="danger-link" disabled={activeGroup.name === "default"} onClick={() => removeGroup(activeGroup.id)}>删除此组</button></header>
         <label className="group-name-field">组名<input aria-label="组名" value={activeGroup.name} onChange={(event) => updateGroup(activeGroup.id, { name: event.target.value })} readOnly={activeGroup.name === "default"} /></label>
         <div className="group-quota-fields">
           <label>GPU quota<select value={activeGroup.gpu_quota === "remainder" ? "remainder" : activeGroup.gpu_quota == null ? "unlimited" : "number"} onChange={(event) => updateGroup(activeGroup.id, { gpu_quota: event.target.value === "remainder" ? "remainder" : event.target.value === "unlimited" ? null : 0 })}><option value="number">指定数值</option><option value="remainder">remainder</option><option value="unlimited">不限</option></select>{activeGroup.gpu_quota !== "remainder" && activeGroup.gpu_quota !== null && <input type="number" min="0" step="8" value={activeGroup.gpu_quota} onChange={(event) => updateGroup(activeGroup.id, { gpu_quota: Number(event.target.value) })} />}</label>
-          {!elastic&&<label>CPU quota<input type="number" value={activeGroup.cpu_quota ?? ""} placeholder="不限" onChange={(event) => updateGroup(activeGroup.id, { cpu_quota: event.target.value === "" ? null : Number(event.target.value) })} /></label>}
-          {!elastic&&<label>内存 quota GiB<input type="number" value={activeGroup.memory_quota_gib ?? ""} placeholder="不限" onChange={(event) => updateGroup(activeGroup.id, { memory_quota_gib: event.target.value === "" ? null : Number(event.target.value) })} /></label>}
         </div>
         <AssetPicker title="成员" options={memberOptions} selected={activeGroup.name === "default" ? defaultMembers : activeGroup.members} owners={memberOwners} readOnly={activeGroup.name === "default"} onChange={(values) => updateGroup(activeGroup.id, { members: values })} />
-        {!elastic&&<AssetPicker title="节点" options={nodeOptions} selected={activeGroup.nodes} owners={nodeOwners} renderOption={(value) => { const node = nodeMap.get(value); return node ? `${nodePrimaryLabel(node)} · ${nodeSecondaryLabel(node)} · ${node.state} · GPU ${node.allocated_gpu}/${node.total_gpu}` : `${value} · hostname 不可用 · 草稿节点`; }} onChange={(values) => updateGroup(activeGroup.id, { nodes: values })} />}
         {groupIssues(activeGroup.id).length > 0 && <div className="draft-issues">{groupIssues(activeGroup.id).map((issue) => <p key={issue.id}>{issue.message}</p>)}</div>}
       </article>}
     </div>
-    {!elastic&&<p className="muted">冷启动建议会忽略当前显式节点分配，重新覆盖当前快照的 queue 节点；未显式分配的节点有效归属 default。default 成员是当前已知用户中未分配到其他组的剩余用户，只读显示。成员和节点可在草稿阶段暂时重复，应用时必须互斥。</p>}
   </div>;
 }
 
-export function AdminPanel({ close, onConfigured, elastic=false }: { elastic?:boolean; close: () => void; onConfigured: () => void }) {
+export function AdminPanel({ close, onConfigured, elastic=true }: { elastic?:boolean; close: () => void; onConfigured: () => void }) {
   const [session, setSession] = useState<AdminSession | null>(null);
   const [config, setConfig] = useState<AdminConfig | null>(null);
   const [resourceEditor, setResourceEditor] = useState<EditorState>(() => emptyEditor("json"));
@@ -305,8 +265,6 @@ export function AdminPanel({ close, onConfigured, elastic=false }: { elastic?:bo
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [applyReviewOpen, setApplyReviewOpen] = useState(false);
   const [applyErrors, setApplyErrors] = useState<string[]>([]);
-  const [allocationPlans, setAllocationPlans] = useState<AllocationPlanResponse | null>(null);
-  const [allocationBusy, setAllocationBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -420,35 +378,6 @@ export function AdminPanel({ close, onConfigured, elastic=false }: { elastic?:bo
     setError(""); setNotice(""); setApplyErrors([]); setApplyReviewOpen(true);
   };
 
-  const requestAllocationPlans = async () => {
-    if (!session || !config || !groupDraft || !config.snapshot_id) return;
-    setAllocationBusy(true); setError(""); setNotice("");
-    try {
-      const value = await adminApi<AllocationPlanResponse>("/node-allocation/plans", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": session.csrf_token },
-        body: JSON.stringify({ snapshot_id: config.snapshot_id, groups_revision: config.groups.revision, search_seconds: 10 }),
-      });
-      setAllocationPlans(value);
-      if (value.superseded) setNotice("建议基于较旧快照计算，仅可查看；请重新加载配置后再应用。 ");
-    } catch (value) {
-      if (value instanceof AdminApiError && value.status === 401) setSession(null);
-      setError(value instanceof Error ? value.message : String(value));
-    } finally { setAllocationBusy(false); }
-  };
-
-  const applyAllocationProposal = (proposal: AllocationProposal) => {
-    if (!groupDraft || !allocationPlans || allocationPlans.superseded || !proposal.feasible) return;
-    const groups = groupDraft.groups.map((group) => ({
-      ...group,
-      nodes: [...(proposal.groups[group.name]?.nodes ?? [])],
-    }));
-    setGroupDraft({ ...groupDraft, groups });
-    setGroupDirty(true);
-    setAllocationPlans(null);
-    setNotice(`已将“${proposal.strategy}”方案回填到草稿；请核对后点击“确认应用组与节点分配”。`);
-  };
-
   const rollback = async (kind: "resource" | "groups") => {
     if (!session || !config) return;
     const editor = kind === "resource" ? resourceEditor : groupEditor;
@@ -559,8 +488,7 @@ export function AdminPanel({ close, onConfigured, elastic=false }: { elastic?:bo
           <div hidden={resourceMode !== "source"}><textarea aria-label="资源策略 JSON" value={resourceEditor.text} onChange={(event) => setResourceEditor((current) => ({ ...current, text: event.target.value, dirty: true }))} spellCheck={false} /></div>
           {resourceEditor.dirty && <details className="change-preview"><summary>查看变更预览 <span>{resourceChanges.length}</span></summary><div>{resourceChanges.length ? resourceChanges.map((item) => <p key={item.key}><code>{item.key}</code><del>{String(item.before ?? "—")}</del><ins>{String(item.after ?? "—")}</ins></p>) : <p>源码格式发生变化，结构化值未改变。</p>}</div></details>}
           <div className="admin-editor-actions"><button type="button" disabled={busy} onClick={() => reloadEditor("resource")}>重新加载</button><button type="button" disabled={busy || !config.backups?.resource.available} onClick={() => rollback("resource")}>恢复上一版本</button><button type="button" disabled={busy || !resourceEditor.dirty || !parsedResource} onClick={() => save("resource")}>校验并保存资源策略</button></div></section>
-        <section><div><h3>{elastic?"成员与 GPU 软配额":"组与节点分配"}</h3>{elastic?<small>软配额用于共享提醒，超额不会阻止任务运行。default 可使用剩余配额。</small>:<small>先在草稿中编辑组、成员和节点；节点归属信息对所有 Monitor 使用者公开。未显式分配的在线节点有效归属 default。</small>}{groupEditor.parse_error && <p className="admin-error">{groupEditor.parse_error}</p>}</div>{groupDraft ? <GroupAllocationEditor elastic={elastic} draft={groupDraft} nodes={config.node_options ?? []} members={config.member_options ?? []} issues={groupIssues} activeGroupId={activeGroupId} onSelectGroup={setActiveGroupId} onSuggest={requestAllocationPlans} suggestionBusy={allocationBusy} onChange={(value) => { setGroupDraft(value); setGroupDirty(true); setAllocationPlans(null); setApplyErrors([]); }} /> : <p className="muted">当前配置未就绪，请先完成资源和分组配置。</p>}
-          {allocationPlans && <div className="allocation-proposals" aria-label="冷启动分配建议"><header><div><h4>冷启动分配建议</h4><small>快照 {allocationPlans.snapshot_id.slice(0, 12)} · 三种目标均为预览，不会自动写入配置。</small></div><button type="button" onClick={() => setAllocationPlans(null)}>关闭</button></header>{allocationPlans.superseded && <p className="banner">快照已经更新，建议仅供参考；重新加载组配置后再计算。</p>}<p className="muted">Pending 需求按组汇总并与节点总容量比较；这不代表每个任务都能按单节点规格实际放置。</p><div className="allocation-proposal-cards">{allocationPlans.proposals.map((proposal) => <article key={proposal.strategy} className={!proposal.feasible ? "proposal-infeasible" : ""}><h5>{{ "workload-first": "workload 优先", "gpu-first": "GPU 影响优先", "user-first": "用户影响优先" }[proposal.strategy] ?? proposal.strategy}</h5>{proposal.feasible ? <><p>受影响运行 workload <b>{proposal.metrics.affected_workloads ?? "—"}</b> · GPU <b>{proposal.metrics.affected_gpu ?? "—"}</b> · 用户 <b>{proposal.metrics.affected_users ?? "—"}</b></p>{proposal.pending_demand?.length ? <p>Pending 需求 / 节点总量缺口：{proposal.pending_demand.map(pendingDemandSummary).join(" · ")}</p> : <p>无可计算的 Pending 资源需求</p>}{proposal.pending_demand_complete === false && <p className="banner">Pending 来源、资源规格或节点容量数据不完整，建议仅参考已知数据。</p>}{proposal.excluded_pending_workloads?.length ? <details><summary>资源需求未纳入的 Pending workload {proposal.excluded_pending_workloads.length} 个</summary>{proposal.excluded_pending_workloads.map((item) => <p key={`${item.workload_id}:${item.reason}`}><code>{item.workload_id}</code> · {item.reason}</p>)}</details> : null}{proposal.partial_pending_workloads?.length ? <details><summary>资源规格不完整的 Pending workload {proposal.partial_pending_workloads.length} 个</summary>{proposal.partial_pending_workloads.map((item) => <p key={`${item.workload_id}:${item.reason}`}><code>{item.workload_id}</code> · {item.reason}</p>)}</details> : null}<p>节点分配：{proposal.assignment.map((item) => `${nodeNameWithInternal(config.node_options ?? [], item.node)}→${item.group}`).join("，") || "无当前节点"}</p>{proposal.capacity_coverage.length > 0 && <p>quota 精确匹配：{proposal.capacity_coverage.filter((item) => item.covered).length}/{proposal.capacity_coverage.length}</p>}<button type="button" disabled={Boolean(allocationPlans.superseded)} onClick={() => applyAllocationProposal(proposal)}>回填此方案</button></> : <><p>不可行：{proposal.diagnostics.join("；") || proposal.status}</p><button type="button" disabled>不能应用</button></>}</article>)}</div></div>}
+        <section><div><h3>{elastic?"成员与 GPU 软配额":"组与节点分配"}</h3>{elastic?<small>软配额用于共享提醒，超额不会阻止任务运行。default 可使用剩余配额。</small>:<small>先在草稿中编辑组、成员和节点；节点归属信息对所有 Monitor 使用者公开。未显式分配的在线节点有效归属 default。</small>}{groupEditor.parse_error && <p className="admin-error">{groupEditor.parse_error}</p>}</div>{groupDraft ? <GroupAllocationEditor elastic={elastic} draft={groupDraft} members={config.member_options ?? []} issues={groupIssues} activeGroupId={activeGroupId} onSelectGroup={setActiveGroupId} onChange={(value) => { setGroupDraft(value); setGroupDirty(true);  setApplyErrors([]); }} /> : <p className="muted">当前配置未就绪，请先完成资源和分组配置。</p>}
           <div className="admin-editor-actions"><button type="button" disabled={busy} onClick={() => reloadEditor("groups")}>重新加载并放弃草稿</button><button type="button" disabled={busy || !config.backups?.groups.available} onClick={() => rollback("groups")}>恢复上一版本</button><button type="button" disabled={busy || !groupDirty || !groupDraft} onClick={openApplyReview}>{elastic?"确认应用软配额":"确认应用组与节点分配"}</button></div><details className="source-preview"><summary>查看当前持久化 YAML（只读）</summary><pre>{groupEditor.text}</pre></details></section>
         <details className="audit-panel"><summary>配置审计记录 <span>{config.audit?.length ?? 0}</span></summary><div>{config.audit?.map((record) => <article key={`${record.timestamp}:${record.after_revision}`}><span className={record.action === "rollback" ? "status status-warning" : "status status-info"}>{record.action === "rollback" ? "回滚" : "更新"}</span><p><b>{record.kind === "resource" ? "资源策略" : "私有分组"}</b><small>{record.actor} · {new Date(record.timestamp).toLocaleString()}</small></p><code>{record.after_revision.slice(0, 12)}</code></article>)}{!config.audit?.length && <p className="muted">暂无审计记录</p>}</div></details>
       </div>}
@@ -568,7 +496,7 @@ export function AdminPanel({ close, onConfigured, elastic=false }: { elastic?:bo
     {config && applyReviewOpen && groupDraft && <div className="admin-confirm-backdrop" role="presentation" onClick={() => { if (!busy) setApplyReviewOpen(false); }}><section className="admin-confirm-dialog" role="dialog" aria-modal="true" aria-label={elastic?"确认应用软配额":"确认应用组与节点分配"} onClick={(event) => event.stopPropagation()}>
       <header><div><span className="eyebrow">Review draft</span><h3>{elastic?"确认应用软配额":"确认应用组与节点分配"}</h3></div><button type="button" onClick={() => setApplyReviewOpen(false)} disabled={busy} aria-label="关闭确认面板">×</button></header>
       <p className="muted">提交时将使用 revision <code>{config.groups.revision.slice(0, 12)}</code>，服务端会再次校验并在成功后原子写入。</p>
-      <div className="apply-summary">{!elastic&&<p><b>节点归属约束：</b>{groupDraft.node_allocation.enabled ? "启用" : "关闭"}</p>}<p><b>草稿组：</b>{groupDraft.groups.length} 个</p>{groupDraft.groups.map((group) => <article key={group.id}><b>{group.name || "未命名组"}</b><span>GPU quota：{group.gpu_quota === "remainder" ? "remainder" : group.gpu_quota == null ? "不限" : group.gpu_quota}</span><span>{group.name === "default" ? effectiveDefaultMemberCount : group.members.length} 个成员{!elastic&&" · "+group.nodes.length+" 个节点"}</span>{group.nodes.length > 0 && <span>{group.nodes.map((node) => nodeNameWithInternal(config.node_options ?? [], node)).join("，")}</span>}</article>)}</div>
+      <div className="apply-summary">{!elastic&&<p><b>节点归属约束：</b>{groupDraft.node_allocation.enabled ? "启用" : "关闭"}</p>}<p><b>草稿组：</b>{groupDraft.groups.length} 个</p>{groupDraft.groups.map((group) => <article key={group.id}><b>{group.name || "未命名组"}</b><span>GPU quota：{group.gpu_quota === "remainder" ? "remainder" : group.gpu_quota == null ? "不限" : group.gpu_quota}</span><span>{group.name === "default" ? effectiveDefaultMemberCount : group.members.length} 个成员{!elastic&&" · "+group.nodes.length+" 个节点"}</span></article>)}</div>
       {(groupIssues.length > 0 || applyErrors.length > 0) && <div className="draft-issues apply-errors"><strong>应用前校验未通过，草稿仍保留：</strong>{[...groupIssues.map((issue) => issue.message), ...applyErrors].filter((message, index, values) => values.indexOf(message) === index).map((message) => <p key={message}>{message}</p>)}</div>}
       <div className="admin-editor-actions"><button type="button" disabled={busy} onClick={() => setApplyReviewOpen(false)}>返回继续编辑</button><button type="button" disabled={busy} onClick={saveGroupsStructured}>{busy ? "校验并应用中…" : "确认并应用"}</button></div>
     </section></div>}

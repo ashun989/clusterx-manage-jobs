@@ -11,7 +11,7 @@ import sqlite3
 import time
 from urllib.parse import parse_qs, urlsplit
 
-from ..collector import RESOURCE_ID_PATTERN
+from ..clusterx import RESOURCE_ID_PATTERN
 from .rules import LIFECYCLE, QUEUE_MINUTES, TERMINAL, TRAINING, epoch, identity, key_for, snapshot_signals
 
 API = "/api/v1/subscriptions"
@@ -219,7 +219,8 @@ class Store:
                 rules = [r[0] for r in db.execute("SELECT rule FROM preference WHERE subscription=? ORDER BY rule", (row["id"],))]
                 terminal = row["state"] in TERMINAL
                 state = row["state"] if terminal or now - (row["last_seen"] or 0) <= 180 else None
-                result.append({"uid": row["uid"], "kind": row["kind"], "name": row["name"],
+                deliveries=[dict(r) for r in db.execute("SELECT rule,state,updated FROM delivery WHERE ref=? AND category='event' ORDER BY updated DESC LIMIT 10",(row["id"],))]
+                result.append({"deliveries":deliveries,"uid": row["uid"], "kind": row["kind"], "name": row["name"],
                                "state": state, "occurred_at": row["state_at"] if state else None,
                                "events": ["queue.wait" if r.startswith("queue.wait.") else r for r in rules],
                                "queue_minutes": next((int(r.rsplit(".", 1)[1]) for r in rules if r.startswith("queue.wait.")), 60)})
@@ -266,7 +267,7 @@ class Store:
                 signals = snapshot_signals(task, snapshot, policy, at, pending)
                 phase = None
                 if task["type"] == TRAINING:
-                    if task.get("status") == "PENDING" and task.get("stage") == "STARTING":
+                    if task.get("stage") in ("STARTING","TERMINATING"):
                         phase = None
                     elif not pending:
                         phase = "RUNNING"

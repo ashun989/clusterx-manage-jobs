@@ -205,7 +205,7 @@ class ElasticTests(unittest.TestCase):
         collector = ElasticCollector(c, "q", "cluster-p")
         with (
             patch(
-                "clusterx_monitor.collector._workspace_resource_lifecycle",
+                "clusterx_monitor.clusterx._workspace_resource_lifecycle",
                 return_value=([], True),
             ),
             patch.object(collector.gateway, "query_gpu_telemetry", return_value=[]),
@@ -271,7 +271,7 @@ class ElasticTests(unittest.TestCase):
         )
         with (
             patch(
-                "clusterx_monitor.collector._workspace_resource_lifecycle",
+                "clusterx_monitor.clusterx._workspace_resource_lifecycle",
                 side_effect=[([], True), ([], True), ([aid], True), ([], True)],
             ),
             patch.object(

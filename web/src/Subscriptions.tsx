@@ -7,7 +7,7 @@ const root = "/subscriptions";
 const refreshKey = "clusterx-monitor:pt-email-changed";
 type Target = { kind: string; uid: string; name: string };
 type Preferences = { events: string[]; queue_minutes: number };
-type Followed = Target & Preferences & { state: string | null; occurred_at: number | null };
+type Followed = Target & Preferences & { deliveries?:{rule:string,state:string,updated:number}[]; state: string | null; occurred_at: number | null };
 type Session = { email_masked: string | null; csrf: string | null; follow_error?: string | null };
 type Capabilities = { enabled: boolean; queue_minutes: number[]; events: { code: string; label: string; kinds: string[]; configured: boolean }[] };
 type Panel = { view: "login" | "list" | "follow" | "settings" | "summary" | "unsubscribe"; target?: Target; token?: string };
@@ -293,6 +293,7 @@ export function SubscriptionsProvider({ children }: { children: ReactNode }) {
         </> : panel.view === "summary" ? item ? <>
           <h3>{item.name}</h3><p>{states[item.state ?? ""] ?? "状态未知"} {item.occurred_at ? new Date(item.occurred_at * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) + "（北京时间）" : ""}</p>
           <button type="button" onClick={() => open({ view: "settings", target: item })}>提醒设置</button>
+          {!!item.deliveries?.length&&<details><summary>最近发送记录</summary>{item.deliveries.map((delivery,i)=><p key={i}>{new Date(delivery.updated*1000).toLocaleString("zh-CN")} · {caps?.events.find(e=>delivery.rule.startsWith(e.code))?.label??delivery.rule} · {({sent:"已发送",failed:"发送失败",pending:"等待发送",cancelled:"已取消",unknown:"状态未知"} as Record<string,string>)[delivery.state]??delivery.state}</p>)}</details>}
         </> : <p>当前邮箱的关注列表中没有该任务。</p> : <>
           <div className="subscription-actions"><b>{session?.email_masked}</b><button type="button" disabled={busy} onClick={() => logout(true)}>更换邮箱</button><button type="button" disabled={busy} onClick={() => logout(false)}>退出登录</button></div>
           {!following.size && <p className="muted">还没有关注的任务。</p>}

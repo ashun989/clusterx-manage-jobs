@@ -1,0 +1,103 @@
+// Synthetic development fixtures, excluded from production builds.
+export function mock(path: string) {
+  const url = new URL(path, "http://localhost"),
+    now = Date.now();
+  const telemetry = {
+    gpu_compute_util_avg_pct: 64.3,
+    gpu_memory_util_avg_pct: 48,
+    gpu_power_avg_w: 233,
+    reported_gpu_count: 240,
+    compute_reported_gpu_count: 240,
+  };
+  const users = Array.from({ length: 20 }, (_, i) => ({
+    user: "researcher-" + (i + 1),
+    group: "team-" + (1 + (i % 5)),
+    allocated_gpu: i < 15 ? 16 : 0,
+    waiting_gpu: i < 5 ? 8 : 0,
+    telemetry,
+    workload_count: i < 5 ? 2 : i < 15 ? 1 : 0,
+  }));
+  const groups = Array.from({ length: 5 }, (_, i) => ({
+    group: "team-" + (i + 1),
+    members: users.filter((_, k) => k % 5 === i).map((u) => u.user),
+    allocated_gpu: 48,
+    waiting_gpu: 8,
+    gpu_quota: 80,
+    extra_gpu: 0,
+    status: "compliant",
+    coordinate_with: [],
+    telemetry,
+  }));
+  const tasks = Array.from({ length: 20 }, (_, i) => ({
+    ...users[i % 15],
+    workload_id: "task" + i,
+    workload_uid: "task" + i,
+    workload_name: "vision-stage-" + i,
+    resource_name: "vision-" + i,
+    type: "trainingJob",
+    stage: i < 15 ? "RUNNING" : "WAITING",
+    total_gpu: i < 15 ? 16 : 0,
+    requested_gpu: i < 15 ? 16 : 8,
+    waiting_gpu: i < 15 ? 0 : 8,
+    nodes: ["node-1"],
+    issues: [],
+    runtime_hours: i < 15 ? 1.3 : null,
+  }));
+  const points = Array.from({ length: 60 }, (_, i) => ({
+    ts: Math.floor(now / 1000) - (59 - i) * 60,
+    gpu: 180 + i,
+    waiting: 40,
+    util: 55 + i / 5,
+    power: 40000,
+  }));
+  const stats = { hours: 210, peak: 240, utilization: 64, max_wait: 130 };
+  if (path === "/dashboard")
+    return {
+      queue: "demo-pt",
+      snapshot_id: "demo",
+      generated_at: new Date().toISOString(),
+      interval_s: 60,
+      capacity: {
+        total_gpu: 400,
+        allocated_gpu: 240,
+        remaining_gpu: 160,
+        waiting_gpu: 40,
+        attributed_gpu: 240,
+      },
+      pending_complete: true,
+      groups,
+      users,
+      tasks,
+      telemetry,
+      warnings: [],
+      alerts: [],
+      min_wait_minutes: 10,
+      min_jobs: 1,
+    };
+  if (path.startsWith("/history"))
+    return {
+      points: points.map((p) => ({
+        generated_at: new Date(p.ts * 1000).toISOString(),
+        allocated_gpu: p.gpu,
+      })),
+    };
+  if (path.startsWith("/analytics"))
+    return {
+      points,
+      users: users.map((u) => ({ ...stats, name: u.user })),
+      groups: groups.map((g) => ({ ...stats, name: g.group })),
+      totals: stats,
+      covered_seconds: 3600,
+      first: points[0].ts,
+      partial_samples: 0,
+      wait_distribution: [3, 2, 1, 0],
+    };
+  if (path.startsWith("/task/"))
+    return {
+      ...tasks.find((t) => t.workload_id === url.pathname.split("/").pop()),
+      placements: [],
+      events: [],
+      gpus: [],
+    };
+  return { enabled: false };
+}

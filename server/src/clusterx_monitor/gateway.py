@@ -11,7 +11,7 @@ import queue
 import threading
 from typing import Any, Callable, TypeVar
 
-from . import collector
+from . import clusterx
 
 T = TypeVar("T")
 
@@ -93,28 +93,34 @@ class ClusterxGateway:
         raise value  # type: ignore[misc]
 
     def list_queue_nodes(self, cluster_name: str, queue: str) -> list[dict[str, Any]]:
+        from . import collector
         return self._call("list_queue_nodes", lambda: collector._list_queue_nodes(self.cluster, cluster_name, queue))
 
     def list_node_pods(self, cluster_name: str, queue: str, node_id: str) -> list[dict[str, Any]]:
+        from . import collector
         return self._call("list_node_pods", lambda: collector._list_node_pods(self.cluster, cluster_name, queue, node_id))
 
     def running_training_lifecycle(self, queue: str) -> tuple[dict[str, dict[str, Any]], bool]:
+        from . import collector
         return self._call("running_training_lifecycle", lambda: collector._running_training_lifecycle(self.cluster, queue))
 
     def running_aid_lifecycle(self) -> tuple[dict[str, dict[str, Any]], bool]:
+        from . import collector
         return self._call("running_aid_lifecycle", lambda: collector._running_aid_lifecycle(self.cluster))
 
     def running_air_lifecycle(self) -> tuple[dict[str, dict[str, Any]], bool]:
+        from . import collector
         return self._call("running_air_lifecycle", lambda: collector._running_air_lifecycle(self.cluster))
 
     def pending_workloads(self, queue: str) -> tuple[list[dict[str, Any]], bool]:
+        from . import collector
         return self._call("pending_workloads", lambda: collector._pending_workloads(self.cluster, queue))
 
     def query_gpu_telemetry(self, queue: str, cluster_name: str, minutes: int) -> list[dict[str, Any]]:
-        return self._call("query_gpu_telemetry", lambda: collector._query_gpu_telemetry(self.cluster, queue, cluster_name, minutes))
+        return self._call("query_gpu_telemetry", lambda: clusterx._query_gpu_telemetry(self.cluster, queue, cluster_name, minutes))
 
     def query_workload_history(self, queue: str, cluster_name: str, window_hours: int) -> dict[str, dict[str, float]]:
-        return self._call("query_workload_history", lambda: collector._query_workload_history(self.cluster, queue, cluster_name, window_hours))
+        return self._call("query_workload_history", lambda: clusterx._query_workload_history(self.cluster, queue, cluster_name, window_hours))
 
     def realtime_log(self, resource_name: str, worker: str, lines: int) -> str:
         return self._call("realtime_log", lambda: self.cluster.get_log(resource_name, worker=worker, lines=lines))

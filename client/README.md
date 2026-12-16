@@ -26,6 +26,7 @@ clusterx-monitor-cli overview
 clusterx-monitor-cli groups --format json
 clusterx-monitor-cli workloads --user alice --format json
 clusterx-monitor-cli alerts
+clusterx-monitor-cli usage --hours 24 --group research --format json
 ```
 
 The elastic service exposes GPU targets and observed worker placements.

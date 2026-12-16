@@ -39,11 +39,9 @@ from clusterx_monitor.collector import (
     resource_number,
 )
 from clusterx_monitor.auth import AdminAuth, initialize_auth_config
-from clusterx_monitor.models import PlanRequest, PolicyConfig
-from clusterx_monitor.node_allocation_planner import solve_node_allocation_plans
-from clusterx_monitor.planner import solve_plan
-from clusterx_monitor.policy import PolicyManager, apply_policy, load_policy
-from clusterx_monitor.planning.prepare import prepare_plan
+from clusterx_monitor.models import PolicyConfig
+from clusterx_monitor.policy import PolicyManager, load_policy
+from clusterx_monitor.reserved import apply_policy
 from clusterx_monitor.store import PlanCache, SnapshotStore, SQLiteHistoryStore
 
 
@@ -1092,92 +1090,6 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(alert["subject"], "unknown-owner")
         self.assertEqual(alert["observed"]["nodes"], ["missing-node"])
 
-    def test_cold_start_node_allocation_returns_three_complete_mutually_exclusive_plans(self):
-        payload = self.policy.model_dump(mode="json")
-        payload["node_allocation"] = {"enabled": True}
-        payload["groups"]["example-team"]["gpu_quota"] = 8
-        payload["groups"]["example-team"]["nodes"] = ["stale-node"]
-        policy = PolicyConfig.model_validate(payload)
-        evaluated = apply_policy(snapshot([
-            node("n1", 2), node("n2", 8), node("n3", 0),
-        ], [
-            workload("team-job", "alice", "trainingJob", [placement("n1", 2)]),
-            workload("default-job", "unknown", "trainingJob", [placement("n2", 2)]),
-        ]), policy)
-        result = solve_node_allocation_plans(evaluated, policy.model_dump(mode="json"), 3)
-        self.assertEqual(
-            [item["strategy"] for item in result["proposals"]],
-            ["workload-first", "gpu-first", "user-first"],
-        )
-        for proposal in result["proposals"]:
-            self.assertTrue(proposal["feasible"])
-            assigned = [item["node"] for item in proposal["assignment"]]
-            self.assertEqual(sorted(assigned), ["n1", "n2", "n3"])
-            self.assertEqual(len(assigned), len(set(assigned)))
-            self.assertNotIn("stale-node", assigned)
-            self.assertEqual(proposal["capacity_deficits"], [])
-            self.assertEqual(len(proposal["excluded_workloads"]), 1)
-
-    def test_cold_start_node_allocation_reports_infeasible_finite_quota(self):
-        payload = self.policy.model_dump(mode="json")
-        payload["groups"]["example-team"]["gpu_quota"] = 10_000
-        policy = PolicyConfig.model_validate(payload)
-        result = solve_node_allocation_plans(
-            snapshot([node("n1", 0)], []), policy.model_dump(mode="json"), 3,
-        )
-        self.assertEqual(len(result["proposals"]), 3)
-        for proposal in result["proposals"]:
-            self.assertFalse(proposal["feasible"])
-            self.assertEqual(proposal["status"], "INFEASIBLE")
-            self.assertTrue(proposal["capacity_deficits"])
-
-    def test_cold_start_node_allocation_matches_quotas_exactly(self):
-        payload = self.policy.model_dump(mode="json")
-        payload["groups"]["example-team"]["gpu_quota"] = 8
-        payload["groups"]["default"]["gpu_quota"] = None
-        policy = PolicyConfig.model_validate(payload)
-        nodes = [node("four-a", 0), node("four-b", 0), node("eight", 0)]
-        nodes[0]["total_gpu"] = 4
-        nodes[1]["total_gpu"] = 4
-        evaluated = snapshot(nodes, [])
-        result = solve_node_allocation_plans(evaluated, policy.model_dump(mode="json"), 3)
-        for proposal in result["proposals"]:
-            self.assertTrue(proposal["feasible"])
-            team = proposal["groups"]["example-team"]
-            self.assertEqual(sum(next(item["total_gpu"] for item in nodes if item["node"] == name) for name in team["nodes"]), 8)
-            self.assertEqual(proposal["capacity_deficits"], [])
-
-    def test_cold_start_remainder_alignment_makes_all_proposals_infeasible(self):
-        payload = self.policy.model_dump(mode="json")
-        payload["groups"]["example-team"]["gpu_quota"] = 8
-        payload["groups"]["default"]["gpu_quota"] = "remainder"
-        policy = PolicyConfig.model_validate(payload)
-        node_payload = node("twelve-gpu", 0)
-        node_payload["total_gpu"] = 12
-        result = solve_node_allocation_plans(
-            snapshot([node_payload], []), policy.model_dump(mode="json"), 3,
-        )
-        for proposal in result["proposals"]:
-            self.assertFalse(proposal["feasible"])
-            self.assertEqual(proposal["status"], "INVALID_QUOTA_ALIGNMENT")
-            self.assertIn("not a multiple of 8", proposal["diagnostics"][0])
-
-    def test_cold_start_exact_quota_can_be_infeasible_without_a_matching_subset(self):
-        payload = self.policy.model_dump(mode="json")
-        payload["groups"]["example-team"]["gpu_quota"] = 16
-        payload["groups"]["default"]["gpu_quota"] = None
-        policy = PolicyConfig.model_validate(payload)
-        nodes = [node("four-a", 0), node("four-b", 0), node("four-c", 0)]
-        for item in nodes:
-            item["total_gpu"] = 4
-        result = solve_node_allocation_plans(
-            snapshot(nodes, []), policy.model_dump(mode="json"), 3,
-        )
-        for proposal in result["proposals"]:
-            self.assertFalse(proposal["feasible"])
-            self.assertEqual(proposal["status"], "INFEASIBLE")
-            self.assertTrue(proposal["capacity_deficits"])
-
     def test_admin_can_read_and_repair_malformed_raw_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "policy.json"
@@ -1243,453 +1155,6 @@ class PolicyTests(unittest.TestCase):
             groups.chmod(0o644)
             with self.assertRaisesRegex(ValueError, "permissions must be 600"):
                 load_policy(RESOURCE_POLICY, groups)
-
-
-class PlannerTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.policy = example_policy()
-
-    def test_three_strategies_use_cached_snapshot(self):
-        nodes = [node("n1", 1), node("n2", 2), node("n3", 4)]
-        jobs = [
-            workload("a", "u1", "trainingJob", [placement("n1", 1)]),
-            workload("b", "u2", "trainingJob", [placement("n2", 2)]),
-            workload("c", "u3", "trainingJob", [placement("n3", 4)]),
-        ]
-        evaluated = apply_policy(snapshot(nodes, jobs), self.policy)
-        request = PlanRequest.model_validate({
-            "snapshot_id": "s1", "target": {"nodes": 2, "gpus_per_node": 8},
-            "strategies": ["min-gpu", "min-workloads", "min-users"],
-            "candidate_scope": "fragmented", "alternatives": 1,
-        })
-        result = solve_plan(evaluated, request.model_dump(mode="json"))
-        self.assertEqual(result["snapshot_id"], "s1")
-        self.assertEqual(result["optimality"], "exact")
-        self.assertEqual({item["strategy"] for item in result["plans"]},
-                         {"min-gpu", "min-workloads", "min-users"})
-
-    def test_plan_filters_and_already_free(self):
-        nodes = [node("n1", 0), node("n2", 1)]
-        jobs = [workload("a", "u", "trainingJob", [placement("n2", 1)])]
-        evaluated = apply_policy(snapshot(nodes, jobs), self.policy)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "filters": {},
-        })
-        self.assertEqual(result["optimality"], "not-needed")
-
-    def test_cpu_only_target_can_be_freed_by_cpu_and_memory_occupancy(self):
-        target_node = node("n1", 0, cpu=16, memory=32)
-        target_node["total_gpu"] = 1
-        target_node["total_cpu"] = 16
-        target_node["total_memory_gib"] = 32
-        running = workload(
-            "cpu-only-job", "alice", "trainingJob",
-            [placement("n1", 0, cpu=8, memory=16)],
-        )
-        evaluated = apply_policy(snapshot([target_node], [running]), self.policy)
-        request = PlanRequest.model_validate({
-            "snapshot_id": "s1",
-            "target": {
-                "nodes": 1, "gpus_per_node": 0,
-                "cpus_per_node": 8, "memory_per_node_gib": 16,
-            },
-            "strategies": ["min-gpu"], "candidate_scope": "all",
-        })
-        result = solve_plan(evaluated, request.model_dump(mode="json"))
-        self.assertEqual(result["plans"][0]["workloads"], ["cpu-only-job"])
-
-    def test_zero_gpu_target_requires_cpu_or_memory(self):
-        with self.assertRaisesRegex(ValueError, "zero-GPU target must request CPU or memory"):
-            PlanRequest.model_validate({
-                "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 0},
-            })
-
-    def test_exact_target_node_restricts_the_solution(self):
-        evaluated = apply_policy(snapshot(
-            [node("n1", 1), node("n2", 1)],
-            [
-                workload("a", "u1", "trainingJob", [placement("n1", 1)]),
-                workload("b", "u2", "trainingJob", [placement("n2", 1)]),
-            ],
-        ), self.policy)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "target_nodes": ["n2"], "strategies": ["min-gpu"],
-            "candidate_scope": "full", "filters": {},
-        })
-        self.assertEqual(result["plans"][0]["target_nodes"], ["n2"])
-        self.assertEqual(result["plans"][0]["workloads"], ["b"])
-        self.assertEqual(result["requested_target_nodes"], ["n2"])
-
-    def test_exact_target_node_reports_unavailable_and_validates_count(self):
-        evaluated = apply_policy(snapshot([node("n1", 1)], [
-            workload("a", "u", "trainingJob", [placement("n1", 1)]),
-        ]), self.policy)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "target_nodes": ["missing"], "strategies": ["min-gpu"], "filters": {},
-        })
-        self.assertEqual(result["plans"], [])
-        self.assertEqual(result["no_plan_reason"], "target-node-unavailable")
-        with self.assertRaises(ValueError):
-            PlanRequest.model_validate({
-                "snapshot_id": "s1", "target": {"nodes": 2, "gpus_per_node": 8},
-                "target_nodes": ["n1"],
-            })
-
-    def test_planner_filters_owned_foreign_and_mixed_placements(self):
-        payload = self.policy.model_dump(mode="json")
-        payload["node_allocation"] = {"enabled": True}
-        payload["groups"]["example-team"]["nodes"] = ["owned"]
-        payload["groups"]["default"]["nodes"] = ["other"]
-        policy = PolicyConfig.model_validate(payload)
-        jobs = [
-            workload("owned-job", "alice", "trainingJob", [placement("owned", 1)]),
-            workload("borrowed-job", "alice", "trainingJob", [placement("other", 1)]),
-            workload("mixed-job", "alice", "trainingJob", [placement("owned", 1), placement("other", 1)]),
-        ]
-        evaluated = apply_policy(
-            snapshot([node("owned", 2), node("other", 2)], jobs), policy,
-        )
-        base = {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 7},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented",
-            "filters": {"groups": ["example-team"]},
-        }
-        for scope, expected in (
-            ("owned_only", {"owned-job"}),
-            ("foreign_only", {"borrowed-job"}),
-            ("mixed", {"mixed-job"}),
-            ("includes_foreign", {"borrowed-job", "mixed-job"}),
-        ):
-            request = {**base, "filters": {**base["filters"], "placement_relation_scope": scope}}
-            prepared = prepare_plan(evaluated, PlanRequest.model_validate(request))
-            self.assertIsNotNone(prepared.problem, scope)
-            candidates = {item.workload_id for item in prepared.problem.workloads}
-            self.assertEqual(candidates, expected, scope)
-
-    def test_planner_finding_filter_includes_placement_warnings(self):
-        payload = self.policy.model_dump(mode="json")
-        payload["node_allocation"] = {"enabled": True}
-        payload["groups"]["example-team"]["nodes"] = ["owned"]
-        payload["groups"]["default"]["nodes"] = ["other"]
-        policy = PolicyConfig.model_validate(payload)
-        evaluated = apply_policy(snapshot(
-            [node("owned", 0), node("other", 1)],
-            [workload("outside", "alice", "trainingJob", [placement("other", 1)])],
-        ), policy)
-        self.assertEqual(evaluated["workloads"][0]["policy_status"], "warning")
-        prepared = prepare_plan(evaluated, PlanRequest.model_validate({
-            "snapshot_id": "s1", "target": {"nodes": 2, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented",
-            "filters": {"finding_codes": ["placement.outside_owned_pool"]},
-        }))
-        self.assertIsNotNone(prepared.problem)
-        self.assertEqual(
-            {item.workload_id for item in prepared.problem.workloads}, {"outside"},
-        )
-
-    def test_planner_candidate_node_scope_uses_effective_group_ownership(self):
-        payload = self.policy.model_dump(mode="json")
-        payload["node_allocation"] = {"enabled": True}
-        payload["groups"]["example-team"]["nodes"] = ["owned"]
-        payload["groups"]["default"]["nodes"] = ["other"]
-        policy = PolicyConfig.model_validate(payload)
-        jobs = [
-            workload("owned-job", "alice", "trainingJob", [placement("owned", 1)]),
-            workload("borrowed-job", "alice", "trainingJob", [placement("other", 1)]),
-        ]
-        evaluated = apply_policy(snapshot([node("owned", 1), node("other", 1)], jobs), policy)
-        request = {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "target_nodes": ["other"], "strategies": ["min-gpu"], "candidate_scope": "fragmented",
-            "filters": {
-                "groups": ["example-team"],
-                "node_owner_groups": ["example-team"],
-                "candidate_node_scope": "other_group_nodes",
-            },
-        }
-        result = solve_plan(evaluated, request)
-        self.assertEqual(result["plans"][0]["workloads"], ["borrowed-job"])
-        self.assertEqual(result["candidate_selection"]["node_ownership_scope"], "other_group_nodes")
-
-        request["target_nodes"] = ["owned"]
-        request["filters"]["candidate_node_scope"] = "selected_group_nodes"
-        result = solve_plan(evaluated, request)
-        self.assertEqual(result["plans"][0]["workloads"], ["owned-job"])
-
-        request["target_nodes"] = ["owned"]
-        request["filters"]["candidate_node_scope"] = "other_group_nodes"
-        result = solve_plan(evaluated, request)
-        self.assertEqual(result["no_plan_reason"], "target-node-outside-ownership-scope")
-
-    def test_planner_includes_foreign_group_workloads_on_selected_group_nodes(self):
-        payload = self.policy.model_dump(mode="json")
-        payload["node_allocation"] = {"enabled": True}
-        payload["groups"]["example-team"]["nodes"] = ["owned"]
-        payload["groups"]["default"]["nodes"] = ["other"]
-        policy = PolicyConfig.model_validate(payload)
-        evaluated = apply_policy(snapshot(
-            [node("owned", 8, 4, 10), node("other", 0)],
-            [workload("xujing-job", "xujing", "trainingJob", [placement("owned", 8, 4, 10)])],
-        ), policy)
-        request = {
-            "snapshot_id": "s1",
-            "target": {
-                "nodes": 1, "gpus_per_node": 8,
-                "cpus_per_node": 4, "memory_per_node_gib": 10,
-            },
-            "target_nodes": ["owned"], "strategies": ["min-gpu"],
-            "candidate_scope": "all",
-            "filters": {
-                "node_owner_groups": ["example-team"],
-                "candidate_node_scope": "selected_group_nodes",
-            },
-        }
-        result = solve_plan(evaluated, request)
-        self.assertEqual(result["plans"][0]["workloads"], ["xujing-job"])
-        self.assertEqual(result["candidate_selection"]["groups"], [])
-        self.assertEqual(result["candidate_selection"]["node_owner_groups"], ["example-team"])
-
-        request["filters"]["groups"] = ["example-team"]
-        filtered = solve_plan(evaluated, request)
-        self.assertEqual(filtered["no_plan_reason"], "no-candidates-after-filters")
-
-    def test_planner_rejects_node_scopes_when_node_allocation_is_disabled(self):
-        evaluated = apply_policy(
-            snapshot([node("n1", 1)], [workload("job", "alice", "trainingJob", [placement("n1", 1)])]),
-            self.policy,
-        )
-        self.assertEqual(evaluated["workloads"][0]["placement_context"]["mode"], "unmanaged")
-        self.assertEqual(evaluated["workloads"][0]["placements"][0]["ownership"], "unmanaged")
-        with self.assertRaisesRegex(ValueError, "node allocation is disabled"):
-            solve_plan(evaluated, {
-                "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-                "strategies": ["min-gpu"], "candidate_scope": "full",
-                "filters": {
-                    "node_owner_groups": ["example-team"], "candidate_node_scope": "selected_group_nodes",
-                    "placement_relation_scope": "foreign_only",
-                },
-            })
-
-    def test_planner_requires_node_owner_groups_for_group_node_scope(self):
-        with self.assertRaisesRegex(ValueError, "filters.node_owner_groups is required"):
-            PlanRequest.model_validate({
-                "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-                "filters": {"candidate_node_scope": "selected_group_nodes"},
-            })
-
-    def test_planner_never_counts_an_unavailable_node_as_schedulable(self):
-        offline = node("offline", 0)
-        offline["state"] = "NOT_READY"
-        running = node("running", 1)
-        job = workload("a", "u", "trainingJob", [placement("running", 1)])
-        evaluated = apply_policy(snapshot([offline, running], [job]), self.policy)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented", "filters": {},
-        })
-        self.assertEqual(result["currently_schedulable_nodes"], [])
-        self.assertEqual(result["plans"][0]["workloads"], ["a"])
-        self.assertEqual(result["plans"][0]["cpus"], 4)
-        self.assertEqual(result["plans"][0]["memory_gib"], 10)
-
-    def test_planner_filters_structured_findings(self):
-        old = datetime.now(timezone.utc) - timedelta(hours=2)
-        low = workload("low", "u1", "trainingJob", [placement("n1", 1)], created=old)
-        low["historical_telemetry"] = {
-            "window_hours": 24, "fetched_at": datetime.now(timezone.utc).isoformat(),
-            "collection_status": "available", "gpu_compute_util_avg_pct": 10,
-            "gpu_memory_util_avg_pct": 10, "compute_sample_count": 20, "memory_sample_count": 20,
-        }
-        normal = workload("normal", "u2", "trainingJob", [placement("n2", 1)], created=old)
-        normal["historical_telemetry"] = {
-            **low["historical_telemetry"], "gpu_compute_util_avg_pct": 50,
-            "gpu_memory_util_avg_pct": 50,
-        }
-        evaluated = apply_policy(snapshot([node("n1", 1), node("n2", 1)], [low, normal]), self.policy)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented",
-            "filters": {"finding_categories": ["utilization"], "finding_tags": ["low-utilization"]},
-        })
-        self.assertEqual(result["plans"][0]["workloads"], ["low"])
-
-    def test_planner_maps_development_user_violation_only_to_aid_workloads(self):
-        jobs = [
-            workload("aid-a", "u", "aid", [placement("n1", 1)]),
-            workload("aid-b", "u", "aid", [placement("n2", 1)]),
-            workload("training", "u", "trainingJob", [placement("n3", 1)]),
-        ]
-        evaluated = apply_policy(
-            snapshot([node("n1", 1), node("n2", 1), node("n3", 1)], jobs),
-            self.policy,
-        )
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented",
-            "filters": {"finding_codes": ["quota.development.instances_per_user"]},
-        })
-        self.assertTrue(result["plans"])
-        self.assertTrue(all(
-            item["type"] == "aid"
-            for plan in result["plans"] for item in plan["workload_details"]
-        ))
-        self.assertNotIn(
-            "training",
-            {workload_id for plan in result["plans"] for workload_id in plan["workloads"]},
-        )
-
-    def test_planner_resolves_defaults_from_the_pinned_snapshot_profile(self):
-        busy = node("n", 1, 4, 10)
-        job = workload("a", "u", "trainingJob", [placement("n", 1, 4, 10)])
-        evaluated = apply_policy(snapshot([busy], [job]), self.policy)
-        request = {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented", "filters": {},
-        }
-        result = solve_plan(evaluated, request)
-        self.assertEqual(result["resolved_target"]["cpus_per_node"], 112)
-        self.assertEqual(result["resolved_target"]["memory_per_node_gib"], 960)
-        self.assertEqual(result["defaults_applied"], ["cpus_per_node", "memory_per_node_gib"])
-        newer = self.policy.model_copy(update={
-            "planning": self.policy.planning.model_copy(update={
-                "default_cpu_per_gpu": 10, "default_memory_gib_per_gpu": 100,
-            }),
-        })
-        self.assertEqual(newer.planning.default_cpu_per_gpu, 10)
-        pinned = solve_plan(evaluated, request)
-        self.assertEqual(pinned["resolved_target"], result["resolved_target"])
-        explicit = solve_plan(evaluated, {
-            **request,
-            "target": {
-                "nodes": 1, "gpus_per_node": 8,
-                "cpus_per_node": 80, "memory_per_node_gib": 800,
-            },
-        })
-        self.assertEqual(explicit["defaults_applied"], [])
-        self.assertEqual(explicit["resolved_target"]["cpus_per_node"], 80)
-
-    def test_attribution_excess_nodes_and_touching_workloads_are_not_planned(self):
-        excluded = node("bad", 4, 40, 400)
-        excluded["planning_eligible"] = False
-        excluded["planning_exclusion_reasons"] = ["attribution.resource_excess"]
-        item = workload("bad-workload", "u", "trainingJob", [placement("bad", 4, 40, 400)])
-        evaluated = apply_policy(snapshot([excluded], [item]), self.policy)
-        self.assertFalse(evaluated["workloads"][0]["planning_eligible"])
-        self.assertEqual(evaluated["capacity"]["schedulable_gpu"], 0)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented", "filters": {},
-        })
-        self.assertEqual(result["plans"], [])
-        self.assertEqual(result["no_plan_reason"], "attribution-excluded")
-        self.assertEqual(result["strategy_results"][0]["status"], "INFEASIBLE")
-        self.assertEqual(result["planning_exclusions"]["node_count"], 1)
-        self.assertEqual(result["planning_exclusions"]["workload_count"], 1)
-
-    def test_unattributed_workloads_are_never_release_candidates(self):
-        busy = node("n", 1, 4, 10)
-        item = workload("unknown-workload", "unknown", "trainingJob", [placement("n", 1, 4, 10)])
-        evaluated = apply_policy(snapshot([busy], [item]), self.policy)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented", "filters": {},
-        })
-        self.assertEqual(result["plans"], [])
-        self.assertNotEqual(result["no_plan_reason"], "no-candidates-after-filters")
-
-    def test_cp_sat_one_node_search_proves_top_k_without_candidate_explosion(self):
-        nodes = [node(f"n-{index:02d}", 1, 14, 240) for index in range(20)]
-        jobs = [
-            workload(
-                f"w-{index:02d}", f"u-{index:02d}", "trainingJob",
-                [placement(f"n-{index:02d}", 1, 14, 240)],
-            )
-            for index in range(20)
-        ]
-        evaluated = apply_policy(snapshot(nodes, jobs), self.policy)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1",
-            "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu", "min-workloads", "min-users"],
-            "candidate_scope": "fragmented",
-            "alternatives": 3,
-            "search_seconds": 10,
-            "filters": {},
-        })
-        self.assertEqual(result["optimality"], "exact")
-        self.assertEqual(result["solver"]["backend"], "cp-sat")
-        self.assertEqual(result["solver"]["candidate_workload_count"], 20)
-        self.assertLess(result["search_elapsed_seconds"], 2)
-        self.assertEqual(len(result["plans"]), 9)
-        for strategy in result["strategy_results"]:
-            self.assertEqual(strategy["status"], "OPTIMAL")
-            self.assertTrue(strategy["top_k_complete"])
-            self.assertEqual(strategy["returned_alternatives"], 3)
-            signatures = {tuple(item["workloads"]) for item in strategy["plans"]}
-            self.assertEqual(len(signatures), 3)
-
-    def test_cp_sat_preserves_each_lexicographic_strategy(self):
-        jobs = [
-            workload("big", "big-user", "trainingJob", [placement("big-node", 3, 42, 720)]),
-            workload("small-a", "small-user", "trainingJob", [placement("small-node", 1, 14, 240)]),
-            workload("small-b", "small-user", "trainingJob", [placement("small-node", 1, 14, 240)]),
-        ]
-        evaluated = apply_policy(snapshot([
-            node("big-node", 3, 42, 720), node("small-node", 2, 28, 480),
-        ], jobs), self.policy)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu", "min-workloads", "min-users"],
-            "candidate_scope": "fragmented", "alternatives": 1,
-            "search_seconds": 3, "filters": {},
-        })
-        plans = {item["strategy"]: item for item in result["plans"]}
-        self.assertEqual(plans["min-gpu"]["workloads"], ["small-a", "small-b"])
-        self.assertEqual(plans["min-workloads"]["workloads"], ["big"])
-        self.assertEqual(plans["min-users"]["workloads"], ["small-a", "small-b"])
-
-    def test_candidate_scope_only_counts_nodes_inside_the_requested_scope(self):
-        spanning = workload("spanning", "u", "trainingJob", [
-            placement("z-fragmented", 1, 14, 240, "frag-pod"),
-            placement("a-full", 8, 112, 1920, "full-pod"),
-        ])
-        evaluated = apply_policy(snapshot([
-            node("z-fragmented", 1, 14, 240), node("a-full", 8, 112, 1920),
-        ], [spanning]), self.policy)
-        result = solve_plan(evaluated, {
-            "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-            "strategies": ["min-gpu"], "candidate_scope": "fragmented",
-            "alternatives": 1, "search_seconds": 2, "filters": {},
-        })
-        self.assertEqual(result["plans"][0]["target_nodes"], ["z-fragmented"])
-        self.assertEqual(result["plans"][0]["freed_nodes"], ["z-fragmented"])
-
-    def test_unknown_cp_sat_result_uses_verified_greedy_fallback(self):
-        from clusterx_monitor.planning.domain import SolveAttempt
-
-        busy = node("n", 1, 14, 240)
-        item = workload("a", "u", "trainingJob", [placement("n", 1, 14, 240)])
-        evaluated = apply_policy(snapshot([busy], [item]), self.policy)
-        unknown = SolveAttempt(
-            status="UNKNOWN", selected=(), objective_value=None,
-            best_objective_bound=None, wall_time_seconds=1,
-            deterministic_time_seconds=0.1, branches=1, conflicts=0,
-        )
-        with mock.patch(
-            "clusterx_monitor.planning.solver.solve_once", return_value=unknown,
-        ):
-            result = solve_plan(evaluated, {
-                "snapshot_id": "s1", "target": {"nodes": 1, "gpus_per_node": 8},
-                "strategies": ["min-gpu"], "candidate_scope": "fragmented",
-                "alternatives": 1, "search_seconds": 2, "filters": {},
-            })
-        self.assertEqual(result["optimality"], "heuristic")
-        self.assertEqual(result["plans"][0]["rank_status"], "HEURISTIC")
-        self.assertEqual(result["plans"][0]["workloads"], ["a"])
 
 
 class ConsoleLinkTests(unittest.TestCase):
@@ -2022,7 +1487,7 @@ class StoreAndTelemetryTests(unittest.TestCase):
             {"metric": {"label_resource_compute_sensecore_cn_workload_uid": "w", "monitor_metric": "history-gpu-compute-samples"}, "value": [0, "720"]},
             {"metric": {"label_resource_compute_sensecore_cn_workload_uid": "w", "monitor_metric": "history-gpu-memory-samples"}, "value": [0, "710"]},
         ]
-        with mock.patch("clusterx_monitor.collector._query_prometheus", return_value=rows) as query:
+        with mock.patch("clusterx_monitor.clusterx._query_prometheus", return_value=rows) as query:
             result = _query_workload_history(cluster, "q", "c", 24)
         self.assertEqual(result["w"]["gpu_compute_util_avg_pct"], 19.5)
         self.assertEqual(result["w"]["gpu_memory_util_avg_pct"], 20)
@@ -2037,9 +1502,9 @@ class StoreAndTelemetryTests(unittest.TestCase):
         for value, expected in (("100.001", 100.001), ("0", 0), ("NaN", None), ("Inf", None), ("-1", None)):
             row = {"metric": {"label_resource_compute_sensecore_cn_workload_uid": "w",
                               "monitor_metric": "history-gpu-power"}, "value": [0, value]}
-            with mock.patch("clusterx_monitor.collector._query_prometheus", return_value=[row]):
+            with mock.patch("clusterx_monitor.clusterx._query_prometheus", return_value=[row]):
                 self.assertEqual(_query_workload_history(cluster, "q", "c", 24).get("w", {}).get("gpu_power_avg_w"), expected)
-            with mock.patch("clusterx_monitor.collector._query_prometheus", return_value=[row, row]):
+            with mock.patch("clusterx_monitor.clusterx._query_prometheus", return_value=[row, row]):
                 self.assertNotIn("gpu_power_avg_w", _query_workload_history(cluster, "q", "c", 24).get("w", {}))
 
     def test_historical_collection_cache_and_non_blocking_failure(self):
@@ -2047,9 +1512,9 @@ class StoreAndTelemetryTests(unittest.TestCase):
         client.list_queue_nodes.return_value = {"nodes": [], "total_size": 0}
         cluster = mock.Mock(client=client, cfg={"workspace": "ws"})
         collector = ClusterCollector(cluster, "q", "c")
-        with mock.patch("clusterx_monitor.collector._query_gpu_telemetry", return_value=[]), mock.patch(
+        with mock.patch("clusterx_monitor.clusterx._query_gpu_telemetry", return_value=[]), mock.patch(
             "clusterx_monitor.collector._pending_workloads", return_value=([], True)
-        ), mock.patch("clusterx_monitor.collector._query_workload_history", return_value={}) as history:
+        ), mock.patch("clusterx_monitor.clusterx._query_workload_history", return_value={}) as history:
             first = collector.collect(historical_refresh_minutes=5)
             second = collector.collect(historical_refresh_minutes=5)
         self.assertEqual(history.call_count, 1)
@@ -2057,9 +1522,9 @@ class StoreAndTelemetryTests(unittest.TestCase):
         self.assertEqual(second["historical_telemetry_status"], "available")
 
         failed = ClusterCollector(cluster, "q", "c")
-        with mock.patch("clusterx_monitor.collector._query_gpu_telemetry", return_value=[]), mock.patch(
+        with mock.patch("clusterx_monitor.clusterx._query_gpu_telemetry", return_value=[]), mock.patch(
             "clusterx_monitor.collector._pending_workloads", return_value=([], True)
-        ), mock.patch("clusterx_monitor.collector._query_workload_history", side_effect=RuntimeError("prom down")) as history:
+        ), mock.patch("clusterx_monitor.clusterx._query_workload_history", side_effect=RuntimeError("prom down")) as history:
             result = failed.collect(historical_refresh_minutes=5)
             second = failed.collect(historical_refresh_minutes=5)
         self.assertEqual(result["historical_telemetry_status"], "unavailable")
@@ -2108,9 +1573,9 @@ class StoreAndTelemetryTests(unittest.TestCase):
         client._make_management_request.side_effect = pods
         cluster = mock.Mock(client=client, cfg={"workspace": "ws"})
         collector = ClusterCollector(cluster, "q", "c")
-        with mock.patch("clusterx_monitor.collector._query_gpu_telemetry", return_value=[]), mock.patch(
+        with mock.patch("clusterx_monitor.clusterx._query_gpu_telemetry", return_value=[]), mock.patch(
             "clusterx_monitor.collector._pending_workloads", return_value=([], True)
-        ), mock.patch("clusterx_monitor.collector._query_workload_history", return_value={}):
+        ), mock.patch("clusterx_monitor.clusterx._query_workload_history", return_value={}):
             result = collector.collect()
         item = result["workloads"][0]
         self.assertEqual(
@@ -2290,11 +1755,11 @@ class StoreAndTelemetryTests(unittest.TestCase):
         cluster = mock.Mock(client=client, cfg={"workspace": "workspace"})
         collector = ClusterCollector(cluster, "queue", "cluster")
         with mock.patch(
-            "clusterx_monitor.collector._query_gpu_telemetry", return_value=[],
+            "clusterx_monitor.clusterx._query_gpu_telemetry", return_value=[],
         ), mock.patch(
             "clusterx_monitor.collector._pending_workloads", return_value=([], True),
         ), mock.patch(
-            "clusterx_monitor.collector._query_workload_history", return_value={},
+            "clusterx_monitor.clusterx._query_workload_history", return_value={},
         ):
             result = collector.collect()
         self.assertEqual([node["node"] for node in result["nodes"]], ["node-1", "node-2"])
@@ -2523,7 +1988,7 @@ class SkillCliTests(unittest.TestCase):
         ), mock.patch.object(
             self.module, "_request", side_effect=self.module.ApiError("invalid target", status=422)
         ), mock.patch.object(
-            sys, "argv", ["monitor_cli.py", "plan", "--nodes", "1"]
+            sys, "argv", ["monitor_cli.py", "usage", "--hours", "1"]
         ), mock.patch("sys.stderr"):
             self.assertEqual(self.module.main(), 2)
 
@@ -2602,40 +2067,14 @@ class SkillCliTests(unittest.TestCase):
         self.assertEqual([item["workload_id"] for item in rows], ["low"])
         self.assertTrue(self.module._has_failure(rows, "violation"))
 
-    def test_plan_sends_structured_finding_filters(self):
-        with mock.patch.object(self.module, "_snapshot", return_value={"snapshot_id": "s1"}), mock.patch.object(
-            self.module, "_request", return_value={"plans": []}
-        ) as request, mock.patch.object(
-            sys, "argv", [
-                "monitor_cli.py", "plan", "--nodes", "1",
-                "--finding-category", "utilization",
-                "--finding-code", "utilization.low_gpu_activity",
-                "--finding-tag", "low-utilization", "--format", "json",
-            ]
-        ), mock.patch("sys.stdout"):
-            self.assertEqual(self.module.main(), 0)
-        filters = request.call_args.kwargs["json"]["filters"]
-        self.assertEqual(filters["finding_categories"], ["utilization"])
-        self.assertEqual(filters["finding_codes"], ["utilization.low_gpu_activity"])
-        self.assertEqual(filters["finding_tags"], ["low-utilization"])
-
-    def test_plan_sends_node_ownership_and_placement_filters(self):
-        with mock.patch.object(self.module, "_snapshot", return_value={"snapshot_id": "s1"}), mock.patch.object(
-            self.module, "_request", return_value={"plans": []}
-        ) as request, mock.patch.object(
-            sys, "argv", [
-                "monitor_cli.py", "plan", "--nodes", "1", "--node-group", "example-team",
-                "--group", "candidate-team",
-                "--candidate-node-scope", "other_group_nodes",
-                "--placement-relation", "foreign_only", "--format", "json",
-            ]
-        ), mock.patch("sys.stdout"):
-            self.assertEqual(self.module.main(), 0)
-        filters = request.call_args.kwargs["json"]["filters"]
-        self.assertEqual(filters["groups"], ["candidate-team"])
-        self.assertEqual(filters["node_owner_groups"], ["example-team"])
-        self.assertEqual(filters["candidate_node_scope"], "other_group_nodes")
-        self.assertEqual(filters["placement_relation_scope"], "foreign_only")
+    def test_usage_requests_scoped_time_range(self):
+        with mock.patch.object(self.module, "_request", return_value={}) as request, mock.patch.object(
+            sys,"argv",["monitor_cli.py","usage","--hours","6","--user","alice","--format","json"]
+        ),mock.patch("sys.stdout"):
+            self.assertEqual(self.module.main(),0)
+        params=request.call_args.kwargs["params"]
+        self.assertEqual(params["end"]-params["start"],21600)
+        self.assertEqual((params["name"],params["scope"]),("alice","user"))
 
 
 if __name__ == "__main__":

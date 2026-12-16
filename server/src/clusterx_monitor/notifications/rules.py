@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 import re
 
-from ..collector import _parse_time
+from ..clusterx import _parse_time
 
 TRAINING = "trainingJob"
 KINDS = (TRAINING, "aid", "air")
@@ -61,6 +61,8 @@ def signal(level, at=None, **details):
 
 
 def snapshot_signals(task, snapshot, policy, observed, pending):
+    if task.get("stage") in ("STARTING","TERMINATING"):
+        return {}
     result = {}
     kind = task["type"]
     if kind == TRAINING:

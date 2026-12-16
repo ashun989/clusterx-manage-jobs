@@ -140,6 +140,9 @@ def _select_view(snapshot: dict[str, Any], command: str, args: argparse.Namespac
         "workloads": "workloads", "alerts": "alerts",
     }[command]
     rows = list(snapshot.get(key) or [])
+    if command=="nodes" and snapshot.get("queue_mode")=="elastic":
+        rows=[{"workload_id":w["workload_id"],"user":w["user"],"group":w["group"],**placement}
+              for w in snapshot["workloads"]+snapshot["pending_workloads"] for placement in w.get("placements",[])]
     if command == "workloads":
         rows.extend(snapshot.get("pending_workloads") or [])
     return _filter_rows(rows, args)
@@ -301,41 +304,12 @@ def build_parser() -> argparse.ArgumentParser:
             child.add_argument("--finding-category", help="comma-separated structured finding categories")
             child.add_argument("--finding-code", help="comma-separated structured finding codes")
             child.add_argument("--tag", help="comma-separated structured finding tags")
-    plan = sub.add_parser("plan")
-    _add_output_options(plan)
-    plan.add_argument("--nodes", type=int, required=True)
-    plan.add_argument("--gpus-per-node", type=int, default=8)
-    plan.add_argument("--cpus-per-node", type=float)
-    plan.add_argument("--memory-per-node-gib", type=float)
-    plan.add_argument("--strategy", action="append", choices=("min-gpu", "min-workloads", "min-users"), default=[])
-    plan.add_argument("--candidate-scope", choices=("fragmented", "full", "all"), default="fragmented")
-    plan.add_argument(
-        "--candidate-node-scope",
-        choices=("all", "selected_group_nodes", "other_group_nodes"),
-        default="all",
-        help="restrict candidate nodes to selected groups or nodes outside them",
-    )
-    plan.add_argument(
-        "--placement-relation",
-        choices=("any", "owned_only", "foreign_only", "mixed", "includes_foreign"),
-        default="any",
-        help="restrict workloads by owned/foreign node placement",
-    )
-    plan.add_argument("--alternatives", type=int, default=1)
-    plan.add_argument(
-        "--search-seconds", type=float, default=10,
-        help="total CP-SAT budget shared by all requested strategies",
-    )
-    for option in ("type", "group", "user", "workload", "exclude-workload", "exclude-user"):
-        plan.add_argument(f"--{option}", action="append", default=[])
-    plan.add_argument(
-        "--node-group", action="append", default=[],
-        help="node owner group for group-relative candidate node scopes; independent of --group",
-    )
-    plan.add_argument("--over-quota-only", action="store_true")
-    plan.add_argument("--finding-category", action="append", default=[])
-    plan.add_argument("--finding-code", action="append", default=[])
-    plan.add_argument("--finding-tag", action="append", default=[])
+    usage = sub.add_parser("usage", help="GPU hours by group or user on the PT queue")
+    _add_output_options(usage, snapshot=False)
+    usage.add_argument("--hours",type=int,default=24)
+    owner=usage.add_mutually_exclusive_group()
+    owner.add_argument("--group")
+    owner.add_argument("--user")
     watch = sub.add_parser("watch")
     watch.add_argument("--view", choices=("overview", "users", "groups", "nodes", "workloads", "alerts"), default="alerts")
     watch.add_argument("--count", type=int)
@@ -363,6 +337,8 @@ def _run_watch(args: argparse.Namespace) -> int:
                         continue
                     try:
                         event = json.loads(line[6:])
+                        if isinstance(event,dict) and "failed" in event and "snapshot_id" not in event:
+                            continue
                         snapshot_id = str(event["snapshot_id"])
                     except (ValueError, TypeError, KeyError) as error:
                         raise ApiError("monitor returned malformed SSE event") from error
@@ -397,47 +373,15 @@ def main() -> int:
             payload = _request(args.endpoint, "GET", "/api/v1/status")
         elif args.command == "policy":
             payload = _request(args.endpoint, "GET", "/api/v1/policy")
-        elif args.command == "plan":
-            if not 1 <= args.nodes <= 1024 or not 1 <= args.gpus_per_node <= 1024:
-                parser.error("target nodes and GPUs must be between 1 and 1024")
-            if args.cpus_per_node is not None and not 0 < args.cpus_per_node <= 1_000_000:
-                parser.error("CPUs per node must be between 0 and 1000000")
-            if args.memory_per_node_gib is not None and not 0 < args.memory_per_node_gib <= 10_000_000:
-                parser.error("memory per node must be between 0 and 10000000 GiB")
-            if not 1 <= args.alternatives <= 10:
-                parser.error("alternatives must be between 1 and 10")
-            if not 1 <= args.search_seconds <= 30:
-                parser.error("search seconds must be between 1 and 30")
-            if args.candidate_node_scope != "all" and not args.node_group:
-                parser.error("--node-group is required when --candidate-node-scope is not all")
-            body = {
-                "snapshot_id": args.snapshot,
-                "target": {
-                    "nodes": args.nodes, "gpus_per_node": args.gpus_per_node,
-                    "cpus_per_node": args.cpus_per_node,
-                    "memory_per_node_gib": args.memory_per_node_gib,
-                },
-                "strategies": args.strategy or ["min-gpu"],
-                "candidate_scope": args.candidate_scope,
-                "alternatives": args.alternatives,
-                "search_seconds": args.search_seconds,
-                "filters": {
-                    "workload_types": args.type, "groups": args.group,
-                    "node_owner_groups": args.node_group,
-                    "users": args.user, "workloads": args.workload,
-                    "exclude_workloads": args.exclude_workload,
-                    "exclude_users": args.exclude_user,
-                    "over_quota_only": args.over_quota_only,
-                    "candidate_node_scope": args.candidate_node_scope,
-                    "placement_relation_scope": args.placement_relation,
-                    "finding_categories": args.finding_category,
-                    "finding_codes": args.finding_code,
-                    "finding_tags": args.finding_tag,
-                },
-            }
-            if body["snapshot_id"] == "latest":
-                body["snapshot_id"] = _snapshot(args.endpoint, "latest")["snapshot_id"]
-            payload = _request(args.endpoint, "POST", "/api/v1/plans", json=body)
+        elif args.command == "usage":
+            if not 1<=args.hours<=744:
+                parser.error("--hours must be between 1 and 744")
+            end=int(time.time())
+            payload=_request(args.endpoint,"GET","/api/v1/analytics",params={
+                "start":end-args.hours*3600,"end":end,
+                "scope":"user" if args.user else "group" if args.group else "queue",
+                "name":args.user or args.group or "",
+            })
         else:
             if args.command == "nodes" and args.mine:
                 params: dict[str, str] = {}

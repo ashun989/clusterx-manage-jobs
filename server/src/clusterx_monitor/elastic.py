@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import time
 from uuid import uuid4
 
-from . import collector as sdk
+from . import clusterx as sdk
 from .gateway import ClusterxGateway
 
 
@@ -211,6 +211,7 @@ class ElasticCollector:
         self.history = {}
         self.history_time = None
         self.window = None
+        self.last_stages = {}
 
     def get_realtime_log(self, resource_name, worker, lines):
         return self.gateway.realtime_log(resource_name, worker, lines)
@@ -298,6 +299,18 @@ class ElasticCollector:
                 for row in pool.map(assemble, records.values())
                 if row["stage"] != "TERMINATING" or row["total_gpu"] > 0
             ]
+        # Creation time is a valid fallback only on the first pending episode.
+        current = {}
+        for row in rows:
+            uid = row["workload_uid"]
+            older = self.last_stages.get(uid)
+            since = None
+            if row["status"]=="PENDING" and older:
+                since = now if older[0]!="PENDING" else older[1]
+                if since:
+                    row["queue_age_seconds"]=max(0,(now-since).total_seconds())
+                    row["queue_transition_time"]=since.isoformat()
+            current[uid] = (row["status"],since)
         by_id = {w["workload_uid"]: w for w in rows}
         assigned = sum(w["total_gpu"] for w in rows)
         if resources["DEVICE"]["allocated"] != assigned:
@@ -375,6 +388,7 @@ class ElasticCollector:
                 fetched_at=self.history_time.isoformat() if self.history_time else None,
                 collection_status="available" if values else "unavailable",
             )
+        self.last_stages=current
         return dict(
             schema_version=3,
             queue_mode="elastic",

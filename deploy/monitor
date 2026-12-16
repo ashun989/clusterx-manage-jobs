@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# PT monitor operator CLI. Run via the private start.sh environment.
+set -euo pipefail
+umask 077
+if [[ $# == 0 ]]; then set -- status; fi
+state=${PT_MONITOR_STATE:?set PT_MONITOR_STATE}
+python=${PT_MONITOR_PYTHON:?set PT_MONITOR_PYTHON}
+base=$PT_MONITOR_PROJECT/.clusterx-monitor/releases
+port=${PT_MONITOR_PORT:-8765}
+private=${CLUSTERX_MONITOR_NOTIFICATIONS_DIR:?set notification directory}
+socket=${PT_MONITOR_TMUX:-pt-monitor-v3}
+local_url=http://127.0.0.1:$port
+cd "$PT_MONITOR_PROJECT"
+session() { tmux -L "$socket" "$@"; }
+exists() { session has-session -t "=$1" 2>/dev/null; }
+require_release() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ && -d "$base/$1" && ! -L "$base/$1" ]] || return 1
+  (cd "$base/$1" && sha256sum --quiet -c checksums)
+  test -f "$base/$1/web/index.html"
+  test -f "$base/$1/deploy/pt-monitor-supervise.sh"
+  PYTHONPATH="$base/$1/python" "$python" -B -m clusterx_monitor.cli --help >/dev/null
+}
+public_host=$("$python" -B - "$PT_MONITOR_PUBLIC_URL" <<'PY'
+from urllib.parse import urlsplit
+import sys
+p=urlsplit(sys.argv[1])
+if p.scheme not in ("http","https") or not p.hostname or p.username or p.port==0 or sys.argv[1]!=p.scheme+"://"+p.netloc:raise SystemExit("invalid public origin")
+print(p.hostname)
+PY
+)
+origin() {
+  if [[ "$(cat "$private/origin")" != "$PT_MONITOR_PUBLIC_URL" ]]; then
+    printf '%s\n' "$PT_MONITOR_PUBLIC_URL" >"$private/origin.new"
+    mv "$private/origin.new" "$private/origin"
+  fi
+}
+start_one() {
+  if ! exists "$1"; then
+    session new-session -d -s "$1" "exec bash '$state/start.sh' '$1'" 9>&-
+  fi
+}
+stop_one() {
+  exists "$1" || return 0
+  local pid cmd
+  pid=$(session list-panes -t "=$1" -F '#{pane_pid}')
+  [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+  cmd=$(tr '\0' ' ' <"/proc/$pid/cmdline")
+  [[ "$cmd" == "bash $base/"*"/deploy/pt-monitor-supervise.sh $1 " ]] || { echo "Unexpected $1 process" >&2;return 1; }
+  kill -TERM "$pid" || return 1
+  for i in {1..40}; do
+    exists "$1" || return 0
+    if [[ $i == 10 && "$1" == serve && "$cmd" == "bash $base/3."* ]]; then
+      local child
+      for child in $(pgrep -P "$pid" -x python); do
+        if tr '\0' ' ' <"/proc/$child/cmdline" | grep -Fq "clusterx_monitor.cli serve "; then kill -INT "$child" || true; fi
+      done
+    fi
+    sleep .5
+  done
+  echo "Timeout waiting for $1" >&2
+  return 1
+}
+wait_http() {
+  local endpoint=/api/v1/dashboard
+  [[ "$(cat "$state/release")" == 3.* ]] && endpoint=/api/v1/snapshots/latest
+  for i in {1..60}; do
+    if curl -fs --max-time 3 --noproxy '*' "$local_url$endpoint" >/dev/null; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+switch_release() {
+  local target=$1 before
+  before=$(basename "$PT_MONITOR_RELEASE")
+  require_release "$target"
+  [[ "$target" != "$before" ]] || return 0
+  stop_one serve
+  printf '%s\n' "$target" >"$state/release.new"
+  mv "$state/release.new" "$state/release"
+  if start_one serve && wait_http; then
+    printf '%s\n' "$before" >"$state/previous"
+    stop_one notifications
+    start_one notifications
+    echo "Active $target"
+  else
+    stop_one serve
+    printf '%s\n' "$before" >"$state/release"
+    start_one serve
+    echo "Restored $before" >&2
+    return 1
+  fi
+}
+case "${1:-status}" in
+  serve|notifications)
+    export PT_MONITOR_ALLOWED_HOST="$public_host"
+    exec bash "$PT_MONITOR_RELEASE/deploy/pt-monitor-supervise.sh" "$1" ;;
+  logs)
+    case "${2:-serve}" in serve|notifications) tail -n 60 "$state/${2:-serve}.log";; *) exit 2;; esac ;;
+  status|doctor)
+    if [[ "$1" == doctor ]]; then
+      require_release "$(basename "$PT_MONITOR_RELEASE")"
+      test -r "$CLUSTERX_CONFIG" && test -r "$PT_MONITOR_GROUP_CONFIG" || exit 1
+      [[ "$(cat "$private/origin")" == "$PT_MONITOR_PUBLIC_URL" ]] || { echo "Origin mismatch. Run restart."; exit 1; }
+    fi
+    session list-panes -a -F '#{session_name} pid=#{pane_pid} dead=#{pane_dead}'
+    curl --noproxy '*' --max-time 5 -fsS "$local_url/healthz"; echo
+    PYTHONPATH="$PT_MONITOR_RELEASE/python" "$python" -B -m clusterx_monitor.notifications.worker status --notifications-dir "$private"
+    if [[ "$1" == doctor ]]; then
+      exists serve && exists notifications || exit 1
+      if flock -n "$private/worker.lock" true; then echo "Missing mail worker lock";exit 1; fi
+      curl --noproxy '*' -fsS --max-time 5 "$local_url/readyz" >/dev/null
+      curl --noproxy '*' -fsS --max-time 5 -H "Host: ${PT_MONITOR_PUBLIC_URL#*://}" "$local_url/api/v1/snapshots/latest" >/dev/null
+      echo "Local readiness and allowed public host OK"
+    fi ;;
+  *)
+    exec 9>"$state/operation.lock"
+    flock -n 9 || { echo "Monitor operation in progress"; exit 1; }
+    case "$1" in
+      start) origin; start_one serve; start_one notifications ;;
+      stop) stop_one serve; stop_one notifications ;;
+      restart) stop_one serve; stop_one notifications; origin; start_one serve; start_one notifications; wait_http ;;
+      upgrade) switch_release "${2:?pass a staged release name}" ;;
+      rollback) switch_release "$(cat "$state/previous")" ;;
+      *) echo "Usage: monitor {doctor|start|stop|restart|status|logs|upgrade RELEASE|rollback}" >&2;exit 2 ;;
+    esac ;;
+esac

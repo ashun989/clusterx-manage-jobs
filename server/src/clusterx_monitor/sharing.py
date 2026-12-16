@@ -4,7 +4,7 @@ from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime, timezone
 
-from .policy import _alert, _telemetry_summary, _workload_limits, _set_finding_facets
+from .rules import _alert, _telemetry_summary, _workload_limits, _set_finding_facets
 
 
 def evaluate(raw, policy):

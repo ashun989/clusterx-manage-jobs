@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clusterx-monitor-server"
-version = "3.1.1"
-description = "Read-only Clusterx queue monitor and scheduling simulator"
+version = "4.0.0"
+description = "PT elastic queue monitor and usage analytics"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -16,7 +16,6 @@ dependencies = [
   "requests>=2.31,<3",
   "rich>=13,<15",
   "argon2-cffi>=23.1,<26",
-  "ortools>=9.15,<10",
 ]
 
 [project.optional-dependencies]

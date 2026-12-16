@@ -15,7 +15,7 @@ import threading
 import time
 from urllib.parse import quote, urlencode, urlsplit
 
-from ..collector import RESOURCE_ID_PATTERN
+from ..clusterx import RESOURCE_ID_PATTERN
 from .rules import RULES
 from .store import Store, email_address, private_file
 
@@ -40,7 +40,7 @@ def message(store, item, username):
     code = "queue.wait" if item["rule"].startswith("queue.wait.") else item["rule"]
     label = RULES[code].label
     detail = store.origin + "/?" + urlencode({
-        "view": "workloads", "followTask": f"{payload['kind']}:{payload['uid']}",
+        "view": "tasks", "followTask": f"{payload['kind']}:{payload['uid']}",
     })
     token = item["ref"] + "." + store.digest("pt-unsubscribe", item["ref"])
     values = payload["details"]

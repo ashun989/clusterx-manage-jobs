@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import json
 import smtplib
 import tempfile
+import asyncio
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -106,7 +107,7 @@ class NotificationTests(unittest.TestCase):
             assert client.post(API + "/logout", headers=headers).status_code == 200
             assert client.get(API).status_code == 401
         finally:
-            runtime.executor.shutdown(wait=False, cancel_futures=True)
+            asyncio.run(runtime.close())
 
 
     def test_expired_code_attempts_and_persistent_session(self):

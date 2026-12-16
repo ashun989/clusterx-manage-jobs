@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import defaultdict, deque
-from concurrent.futures import ProcessPoolExecutor
 from contextlib import asynccontextmanager
-from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -13,7 +11,7 @@ import logging
 import time
 import uuid
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Coroutine, Literal, TYPE_CHECKING
+from typing import Any, AsyncIterator, Literal, TYPE_CHECKING
 from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -29,19 +27,12 @@ import yaml
 
 from . import __version__
 from .auth import AdminAuth, AdminSession, SESSION_COOKIE
-from .collector import ClusterCollector
 from .elastic import ElasticCollector
-from .models import GroupConfig, NodeAllocationConfig, PlanRequest
-from .node_allocation_planner import MODEL_VERSION as NODE_ALLOCATION_MODEL_VERSION
-from .node_allocation_planner import solve_node_allocation_plans
-from .planner import solve_plan
-from .planning.cp_sat import configured_solver_workers
-from .planning.domain import MODEL_VERSION as PLANNER_MODEL_VERSION
-from .policy import ConfigConflictError, PolicyManager, apply_policy
-from .store import PlanCache, SnapshotStore, SQLiteHistoryStore
+from .models import GroupConfig, NodeAllocationConfig
+from .policy import ConfigConflictError
 
 if TYPE_CHECKING:
-    from .notifications.store import Store as NotificationStore
+    pass
 
 logger = logging.getLogger("clusterx_monitor")
 
@@ -80,240 +71,7 @@ class StructuredGroupsRequest(BaseModel):
     groups: dict[str, StructuredGroupRequest]
 
 
-class MonitorRuntime:
-    def __init__(
-        self, collector: ClusterCollector | ElasticCollector, policy: PolicyManager, *,
-        history_db: str | Path | None = None, history_retention_days: int = 30,
-        history_max_points: int = 100_000, history_max_db_mib: int = 256,
-    ) -> None:
-        # Fail fast on an operator typo rather than discovering it after the
-        # first planner request.
-        configured_solver_workers()
-        self.collector = collector
-        self.policy = policy
-        self.notifications: NotificationStore | None = None
-        self.history_init_error: str | None = None
-        persistent_history = None
-        if history_db is not None:
-            try:
-                persistent_history = SQLiteHistoryStore(
-                    history_db, retention_days=history_retention_days,
-                    max_points=history_max_points, max_db_mib=history_max_db_mib,
-                )
-            except Exception as error:
-                self.history_init_error = f"{type(error).__name__}: history storage unavailable"
-                logger.exception("sqlite history initialization failed; using memory history")
-        self.snapshots = SnapshotStore(capacity=5, persistent_history=persistent_history)
-        self.snapshots.history_error = self.history_init_error
-        self.plans = PlanCache(capacity=128)
-        self.node_allocation_plans = PlanCache(capacity=32)
-        self.executor = ProcessPoolExecutor(max_workers=1)
-        self.stop_event = asyncio.Event()
-        self.config_changed = asyncio.Event()
-        self.snapshot_event = asyncio.Condition()
-        self.collecting = False
-        self.skipped_refreshes = 0
-        self._plan_lock = asyncio.Lock()
-        self._plan_key: str | None = None
-        self._plan_task: asyncio.Task[dict[str, Any]] | None = None
-        self.collection_deadline_seconds = 90.0
-        self.metrics: dict[str, float] = {
-            "collection_success_total": 0, "collection_failure_total": 0,
-            "collection_timeout_total": 0, "collection_duration_seconds": 0,
-            "planner_requests_total": 0, "planner_rejections_total": 0,
-            "planner_failures_total": 0, "planner_duration_seconds": 0,
-            "refresh_skipped_total": 0, "realtime_log_requests_total": 0,
-            "realtime_log_failures_total": 0,
-        }
-
-    def _apply_policy(self, raw: dict[str, Any], policy=None) -> dict[str, Any]:
-        from .sharing import evaluate
-        evaluate_snapshot = evaluate if raw.get("queue_mode") == "elastic" else apply_policy
-        snapshot = evaluate_snapshot(raw, policy or self.policy.policy)
-        config_error = self.policy.error
-        snapshot["policy_config"] = {
-            "valid": config_error is None,
-            "using_last_known_good": config_error is not None,
-            "error": config_error,
-        }
-        if config_error:
-            snapshot.setdefault("alerts", []).append({
-                "severity": "warning",
-                "kind": "policy-config",
-                "subject": "policy-config",
-                "message": f"invalid policy configuration; using last-known-good: {config_error}",
-                "code": "configuration.last_known_good",
-                "category": "configuration",
-                "subject_type": "configuration",
-                "tags": ["configuration", "last-known-good"],
-                "finding_categories": ["configuration"],
-                "finding_codes": ["configuration.last_known_good"],
-                "finding_tags": ["configuration", "last-known-good"],
-            })
-        if self.policy.audit_error:
-            snapshot.setdefault("alerts", []).append({
-                "severity": "warning",
-                "kind": "audit",
-                "subject": "admin-audit",
-                "message": f"administrator audit log is degraded: {self.policy.audit_error}",
-                "code": "configuration.audit_degraded",
-                "category": "configuration",
-                "subject_type": "configuration",
-                "tags": ["configuration", "audit", "degraded"],
-                "finding_categories": ["configuration"],
-                "finding_codes": ["configuration.audit_degraded"],
-                "finding_tags": ["configuration", "audit", "degraded"],
-            })
-        return snapshot
-
-    async def _collect(self, policy) -> dict[str, Any]:
-        def invoke() -> dict[str, Any]:
-            kwargs = {
-                "telemetry_minutes": policy.telemetry_lookback_minutes,
-                "historical_window_hours": policy.low_utilization.window_hours,
-                "historical_refresh_minutes": policy.low_utilization.refresh_minutes,
-                "deadline_seconds": self.collection_deadline_seconds,
-            }
-            try:
-                return self.collector.collect(**kwargs)
-            except TypeError as error:
-                if "deadline_seconds" not in str(error):
-                    raise
-                kwargs.pop("deadline_seconds")
-                return self.collector.collect(**kwargs)
-        return await asyncio.wait_for(asyncio.to_thread(invoke), timeout=self.collection_deadline_seconds)
-
-    async def publish_snapshot(self, snapshot, policy) -> None:
-        await asyncio.to_thread(self.snapshots.publish, snapshot)
-        if self.notifications is not None and self.notifications.advertised:
-            try:
-                await asyncio.to_thread(self.notifications.observe, snapshot, policy)
-            except Exception as error:
-                logger.warning("subscription observation failed: %s", type(error).__name__)
-        async with self.snapshot_event:
-            self.snapshot_event.notify_all()
-
-    async def refresh(self) -> None:
-        if self.collecting:
-            self.skipped_refreshes += 1
-            self.metrics["refresh_skipped_total"] += 1
-            return
-        self.collecting = True
-        started = time.monotonic()
-        try:
-            self.policy.reload()
-            if not self.policy.configured:
-                return
-            policy = self.policy.policy
-            policy_revision = self.policy.policy_revision
-            raw = await self._collect(policy)
-            self.policy.reload()
-            if policy_revision != self.policy.policy_revision:
-                self.config_changed.set()
-                return
-            snapshot = self._apply_policy(raw, policy)
-            await self.publish_snapshot(snapshot, policy)
-            self.metrics["collection_success_total"] += 1
-        except asyncio.TimeoutError:
-            self.metrics["collection_timeout_total"] += 1
-            self.metrics["collection_failure_total"] += 1
-            self.snapshots.record_failure("collection deadline exceeded")
-            logger.warning("collection deadline exceeded", extra={"event": "collection_timeout"})
-        except RuntimeError as error:
-            if "queue node allocation changed" in str(error):
-                try:
-                    policy = self.policy.policy
-                    policy_revision = self.policy.policy_revision
-                    raw = await self._collect(policy)
-                    self.policy.reload()
-                    if policy_revision != self.policy.policy_revision:
-                        self.config_changed.set()
-                        return
-                    raw.setdefault("warnings", []).append(
-                        "node allocation changed during the first collection; one retry was used"
-                    )
-                    await self.publish_snapshot(self._apply_policy(raw, policy), policy)
-                    self.metrics["collection_success_total"] += 1
-                    return
-                except Exception as retry_error:
-                    self.snapshots.record_failure(retry_error)
-                    self.metrics["collection_failure_total"] += 1
-                    logger.exception("collection retry failed")
-            else:
-                self.snapshots.record_failure(error)
-                self.metrics["collection_failure_total"] += 1
-                logger.exception("collection failed")
-        except Exception as error:
-            self.snapshots.record_failure(error)
-            self.metrics["collection_failure_total"] += 1
-            logger.exception("collection failed")
-        finally:
-            self.metrics["collection_duration_seconds"] = time.monotonic() - started
-            self.collecting = False
-
-    async def run(self) -> None:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time()
-        while not self.stop_event.is_set():
-            await self.refresh()
-            interval = self.policy.policy.refresh_seconds if self.policy.configured else 2
-            deadline += interval
-            now = loop.time()
-            if now > deadline:
-                skipped = int((now - deadline) // interval) + 1
-                deadline += skipped * interval
-                self.skipped_refreshes += skipped
-            stop_task = asyncio.create_task(self.stop_event.wait())
-            config_task = asyncio.create_task(self.config_changed.wait())
-            done, pending = await asyncio.wait(
-                {stop_task, config_task}, timeout=max(0, deadline - now),
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            for task in pending:
-                task.cancel()
-            if config_task in done and self.config_changed.is_set():
-                self.config_changed.clear()
-                deadline = loop.time()
-
-    async def close(self) -> None:
-        self.stop_event.set()
-        if self._plan_task is not None and not self._plan_task.done():
-            self._plan_task.cancel()
-        try:
-            await asyncio.wait_for(
-                asyncio.to_thread(self.executor.shutdown, wait=True, cancel_futures=True),
-                timeout=5,
-            )
-        except asyncio.TimeoutError:
-            # A solver already executing native code cannot be force-cancelled;
-            # ensure queued work is dropped and let the process pool terminate
-            # asynchronously instead of blocking service shutdown.
-            self.executor.shutdown(wait=False, cancel_futures=True)
-
-    def request_config_refresh(self) -> None:
-        self.config_changed.set()
-
-    async def coordinate_plan(
-        self, key: str, compute: Callable[[], Coroutine[Any, Any, dict[str, Any]]],
-    ) -> dict[str, Any]:
-        async with self._plan_lock:
-            if self._plan_task is not None and not self._plan_task.done():
-                if self._plan_key != key:
-                    raise RuntimeError("another scheduling plan is already being computed")
-                task = self._plan_task
-            else:
-                task = asyncio.create_task(compute())
-                self._plan_key = key
-                self._plan_task = task
-        try:
-            return deepcopy(await asyncio.shield(task))
-        finally:
-            if task.done():
-                async with self._plan_lock:
-                    if self._plan_task is task:
-                        self._plan_task = None
-                        self._plan_key = None
-
+from .runtime import MonitorRuntime as MonitorRuntime
 
 class AdminLoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -333,13 +91,6 @@ class ConfigRollbackRequest(BaseModel):
     backup_revision: str = Field(min_length=1, max_length=128)
 
 
-class NodeAllocationPlanRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    snapshot_id: str = Field(min_length=1, max_length=128)
-    groups_revision: str = Field(min_length=1, max_length=128)
-    search_seconds: float = Field(default=10, ge=1, le=30)
-
-
 class SnapshotResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
     schema_version: Literal[2, 3]
@@ -351,28 +102,6 @@ class HistoryResponse(BaseModel):
     model_config = ConfigDict(extra="allow")
     points: list[dict[str, Any]] = Field(default_factory=list)
     storage: str | None = None
-
-
-class PlanCandidateSelectionResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    resource_scope: Literal["fragmented", "full", "all"]
-    node_ownership_scope: Literal["all", "selected_group_nodes", "other_group_nodes"]
-    placement_relation_scope: Literal[
-        "any", "owned_only", "foreign_only", "mixed", "includes_foreign"
-    ]
-    groups: list[str]
-    node_owner_groups: list[str]
-    finding_categories: list[str]
-    finding_codes: list[str]
-    finding_tags: list[str]
-    node_allocation_enabled: bool
-
-
-class PlanResponse(BaseModel):
-    model_config = ConfigDict(extra="allow")
-    snapshot_id: str
-    candidate_selection: PlanCandidateSelectionResponse
-    cache_hit: bool | None = None
 
 
 class ErrorResponse(BaseModel):
@@ -451,7 +180,9 @@ def create_app(
             except asyncio.CancelledError:
                 pass
 
+    from .dashboard import router
     app = FastAPI(title="Clusterx Monitor", version=__version__, lifespan=lifespan)
+    app.include_router(router(runtime))
     if runtime.notifications is not None:
         from .notifications.http import router as subscription_router
         app.include_router(subscription_router(runtime.notifications, runtime))
@@ -539,7 +270,7 @@ def create_app(
         return {"status": "ok", "service": "clusterx-monitor", "version": __version__}
 
     @app.get("/readyz")
-    async def readyz(response: Response) -> dict[str, Any]:
+    def readyz(response: Response) -> dict[str, Any]:
         interval = runtime.policy.policy.refresh_seconds if runtime.policy.configured else 30
         state = runtime.snapshots.status(interval * 2)
         ready = bool(runtime.policy.configured and state["ready"] and not state["stale"])
@@ -548,7 +279,7 @@ def create_app(
         return {"status": "ready" if ready else "not_ready", "snapshot": state}
 
     @app.get("/metrics")
-    async def metrics() -> Response:
+    def metrics() -> Response:
         status_data = runtime.snapshots.status(
             runtime.policy.policy.refresh_seconds * 2 if runtime.policy.configured else 60,
         )
@@ -565,7 +296,7 @@ def create_app(
         return Response("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     @app.get("/api/v1/status")
-    async def status() -> dict[str, Any]:
+    def status() -> dict[str, Any]:
         interval = runtime.policy.policy.refresh_seconds if runtime.policy.configured else 30
         return {
             "service": "clusterx-monitor",
@@ -589,17 +320,18 @@ def create_app(
         if snapshot is None:
             raise HTTPException(status_code=404, detail="complete snapshot is unavailable")
         status_data = runtime.snapshots.status(runtime.policy.policy.refresh_seconds * 2)
+        age=max(0,(datetime.now(timezone.utc)-datetime.fromisoformat(snapshot["generated_at"])).total_seconds())
         snapshot["freshness"] = {
-            "age_seconds": status_data["age_seconds"],
-            "stale": status_data["stale"],
+            "age_seconds": age,
+            "stale": age > runtime.policy.policy.refresh_seconds*2,
             "last_error": status_data["last_error"],
         }
         return snapshot
 
     @app.get("/api/v1/snapshots/latest", response_model=SnapshotResponse)
-    async def latest_snapshot(request: Request, response: Response) -> dict[str, Any] | Response:
+    def latest_snapshot(request: Request, response: Response) -> dict[str, Any] | Response:
         snapshot = snapshot_or_404()
-        immutable = {key: value for key, value in snapshot.items() if key != "freshness"}
+        immutable = {**snapshot, "freshness": {k:v for k,v in snapshot["freshness"].items() if k!="age_seconds"}}
         etag = hashlib.sha256(json.dumps(immutable, sort_keys=True, default=str).encode()).hexdigest()
         response.headers["ETag"] = f'"{etag}"'
         if request.headers.get("if-none-match") == f'"{etag}"':
@@ -607,20 +339,20 @@ def create_app(
         return snapshot
 
     @app.get("/api/v1/snapshots")
-    async def snapshot_index() -> dict[str, Any]:
+    def snapshot_index() -> dict[str, Any]:
         return {"snapshots": runtime.snapshots.index()}
 
     @app.get("/api/v1/snapshots/compare")
-    async def compare_snapshots(from_snapshot_id: str, to_snapshot_id: str) -> dict[str, Any]:
+    def compare_snapshots(from_snapshot_id: str, to_snapshot_id: str) -> dict[str, Any]:
         comparison = runtime.snapshots.compare(from_snapshot_id, to_snapshot_id)
         if comparison is None:
             raise HTTPException(status_code=404, detail="one or both snapshots are not retained")
         return comparison
 
     @app.get("/api/v1/snapshots/{snapshot_id}", response_model=SnapshotResponse)
-    async def get_snapshot(snapshot_id: str, request: Request, response: Response) -> dict[str, Any] | Response:
+    def get_snapshot(snapshot_id: str, request: Request, response: Response) -> dict[str, Any] | Response:
         snapshot = snapshot_or_404(snapshot_id)
-        immutable = {key: value for key, value in snapshot.items() if key != "freshness"}
+        immutable = {**snapshot, "freshness": {k:v for k,v in snapshot["freshness"].items() if k!="age_seconds"}}
         etag = hashlib.sha256(json.dumps(immutable, sort_keys=True, default=str).encode()).hexdigest()
         response.headers["ETag"] = f'"{etag}"'
         if request.headers.get("if-none-match") == f'"{etag}"':
@@ -628,7 +360,7 @@ def create_app(
         return snapshot
 
     @app.get("/api/v1/snapshots/latest/workloads")
-    async def snapshot_workloads(
+    def snapshot_workloads(
         limit: int = Query(default=100, ge=1, le=1000),
         offset: int = Query(default=0, ge=0),
     ) -> dict[str, Any]:
@@ -640,7 +372,7 @@ def create_app(
                 "total": len(rows), "workloads": rows[offset:offset + limit]}
 
     @app.get("/api/v1/access/nodes")
-    async def access_nodes(
+    def access_nodes(
         user: str | None = Query(default=None, max_length=256),
     ) -> dict[str, Any]:
         """Return public node access information for an explicitly named user."""
@@ -747,7 +479,7 @@ def create_app(
         return users
 
     @app.get("/api/v1/policy")
-    async def policy() -> dict[str, Any]:
+    def policy() -> dict[str, Any]:
         result = runtime.policy.public_status(known_users=known_policy_users())
         if isinstance(runtime.collector, ElasticCollector):
             result["queue_mode"] = "elastic"
@@ -1001,68 +733,6 @@ def create_app(
             "groups", ConfigUpdateRequest(revision=payload.revision, text=text), session,
         )
 
-    allocation_plan_limiter = RequestRateLimiter(limit=3, window_seconds=60)
-
-    @app.post("/api/v1/admin/node-allocation/plans")
-    async def node_allocation_plans(
-        payload: NodeAllocationPlanRequest,
-        request: Request,
-        _: AdminSession = Depends(require_admin_write),
-    ) -> dict[str, Any]:
-        snapshot = runtime.snapshots.get(payload.snapshot_id)
-        if snapshot is None:
-            raise HTTPException(status_code=404, detail="snapshot is not retained")
-        if not runtime.policy.configured:
-            raise HTTPException(status_code=503, detail="monitor policy is not configured")
-        if snapshot.get("queue_mode") == "elastic":
-            raise HTTPException(410, "Fixed node assignments and planning are unavailable on elastic queues")
-        current_groups_revision = runtime.policy.admin_config()["groups"]["revision"]
-        if not hmac.compare_digest(payload.groups_revision, current_groups_revision):
-            raise HTTPException(status_code=409, detail="group configuration changed after it was loaded")
-        client_key = request.client.host if request.client else "unknown"
-        if not allocation_plan_limiter.allow(client_key):
-            raise HTTPException(
-                status_code=429, detail="node allocation planner rate limit exceeded",
-                headers={"Retry-After": "20"},
-            )
-        key = hashlib.sha256(json.dumps({
-            "model_version": NODE_ALLOCATION_MODEL_VERSION,
-            "snapshot_id": payload.snapshot_id,
-            "groups_revision": payload.groups_revision,
-            "search_seconds": payload.search_seconds,
-        }, sort_keys=True).encode()).hexdigest()
-        cached = runtime.node_allocation_plans.get(key)
-        if cached is not None:
-            cached["cache_hit"] = True
-            latest = runtime.snapshots.latest()
-            cached["superseded"] = bool(latest and latest["snapshot_id"] != payload.snapshot_id)
-            return cached
-        policy_payload = runtime.policy.policy.model_dump(mode="json")
-        loop = asyncio.get_running_loop()
-
-        async def compute() -> dict[str, Any]:
-            return await loop.run_in_executor(
-                runtime.executor, solve_node_allocation_plans,
-                snapshot, policy_payload, payload.search_seconds,
-            )
-
-        try:
-            result = await runtime.coordinate_plan(key, compute)
-        except RuntimeError as error:
-            raise HTTPException(
-                status_code=429, detail=str(error), headers={"Retry-After": "1"},
-            ) from error
-        except Exception as error:
-            logger.exception("node allocation planner failed")
-            raise HTTPException(status_code=503, detail="node allocation planner is temporarily unavailable") from error
-        latest = runtime.snapshots.latest()
-        result["groups_revision"] = payload.groups_revision
-        result["superseded"] = bool(latest and latest["snapshot_id"] != payload.snapshot_id)
-        result["cache_hit"] = False
-        if all(item.get("status") in {"OPTIMAL", "FEASIBLE"} for item in result.get("proposals", [])):
-            runtime.node_allocation_plans.put(key, result)
-        return result
-
     async def rollback_config(
         kind: str, payload: ConfigRollbackRequest, session: AdminSession,
     ) -> dict[str, Any]:
@@ -1092,7 +762,6 @@ def create_app(
         return await rollback_config("groups", payload, session)
 
     sse_slots = asyncio.Semaphore(100)
-    plan_limiter = RequestRateLimiter(limit=6, window_seconds=60)
 
     @app.get("/api/v1/events")
     async def events() -> StreamingResponse:
@@ -1100,8 +769,8 @@ def create_app(
             await sse_slots.acquire()
             last_id: str | None = None
             try:
-                while True:
-                    latest = runtime.snapshots.latest()
+                while not runtime.stop_event.is_set():
+                    latest = runtime.snapshots.head()[0]
                     current = str(latest["snapshot_id"]) if latest else None
                     if current and current != last_id:
                         last_id = current
@@ -1113,72 +782,13 @@ def create_app(
                         async with runtime.snapshot_event:
                             await asyncio.wait_for(runtime.snapshot_event.wait(), 15)
                     except asyncio.TimeoutError:
-                        yield ": keepalive\n\n"
+                        yield "event: health\ndata: " + json.dumps({"failed":bool(runtime.snapshots.last_error)})+"\n\n"
             finally:
                 sse_slots.release()
         return StreamingResponse(
             generate(), media_type="text/event-stream",
             headers={"Cache-Control": "no-cache, no-store", "X-Accel-Buffering": "no"},
         )
-
-    @app.post("/api/v1/plans", response_model=PlanResponse)
-    async def plan(request: PlanRequest, http_request: Request) -> dict[str, Any]:
-        runtime.metrics["planner_requests_total"] += 1
-        snapshot = runtime.snapshots.get(request.snapshot_id)
-        if snapshot is None:
-            raise HTTPException(status_code=404, detail="snapshot is not retained")
-        if snapshot.get("queue_mode") == "elastic":
-            raise HTTPException(410, "Fixed node assignments and planning are unavailable on elastic queues")
-        allocation_enabled = bool((snapshot.get("node_allocation") or {}).get("enabled"))
-        if not allocation_enabled and (
-            request.filters.candidate_node_scope != "all"
-            or request.filters.placement_relation_scope != "any"
-            or request.filters.node_owner_groups
-        ):
-            raise HTTPException(
-                status_code=422,
-                detail="node allocation is disabled; ownership scopes must use their default values",
-            )
-        payload = request.model_dump(mode="json")
-        key = hashlib.sha256(json.dumps({
-            "planner_model_version": PLANNER_MODEL_VERSION,
-            "request": payload,
-        }, sort_keys=True).encode()).hexdigest()
-        cached = runtime.plans.get(key)
-        if cached is not None:
-            cached["cache_hit"] = True
-            latest = runtime.snapshots.latest()
-            cached["superseded"] = bool(latest and latest["snapshot_id"] != request.snapshot_id)
-            return cached
-        client_key = http_request.client.host if http_request.client else "unknown"
-        if not plan_limiter.allow(client_key):
-            runtime.metrics["planner_rejections_total"] += 1
-            raise HTTPException(status_code=429, detail="planner request rate limit exceeded", headers={"Retry-After": "10"})
-        loop = asyncio.get_running_loop()
-        async def compute() -> dict[str, Any]:
-            return await loop.run_in_executor(runtime.executor, solve_plan, snapshot, payload)
-
-        try:
-            started = time.monotonic()
-            result = await runtime.coordinate_plan(key, compute)
-        except RuntimeError as error:
-            runtime.metrics["planner_rejections_total"] += 1
-            raise HTTPException(
-                status_code=429, detail=str(error), headers={"Retry-After": "1"},
-            ) from error
-        except Exception as error:
-            runtime.metrics["planner_failures_total"] += 1
-            logger.exception("planner failed")
-            raise HTTPException(status_code=503, detail="planner is temporarily unavailable") from error
-        else:
-            runtime.metrics["planner_duration_seconds"] = time.monotonic() - started
-        latest = runtime.snapshots.latest()
-        result["superseded"] = bool(latest and latest["snapshot_id"] != request.snapshot_id)
-        result["computed_at"] = datetime.now(timezone.utc).isoformat()
-        result["cache_hit"] = False
-        if result.get("optimality") in {"exact", "not-needed"}:
-            runtime.plans.put(key, result)
-        return result
 
     if static_dir is None:
         return app

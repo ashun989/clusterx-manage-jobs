@@ -12,8 +12,10 @@ accounts with tasks, including those still waiting for GPUs.
 The selection is a local viewing preference. The mailbox session controls
 subscriptions independently. Filter by group, account, stage or free text.
 Expand a task for worker placements, per-card metrics, logs and email settings.
-Queue charts show assigned cards over 1, 6 or 24 hours. Historical coverage
-begins when this queue's history database is created.
+The overview shows recent GPU assignments. Historical analysis includes 7-day,
+30-day and custom ranges. Exports include queue-wide group and member tables
+and the selected object's chart series. Subgroup history starts with v4.
+Task links use the UID of the current task. Logs are fetched only on request.
 
 Soft targets allow groups to share idle capacity. The dashboard reports an
 advisory if other groups have waited beyond the configured threshold with
@@ -36,7 +38,7 @@ same origin using one or more `--allowed-origin` options.
 
 ## Build
 
-Run `npm ci` and `npm run build`. Serve `dist` with the v3 API on the same
+Run `npm ci` and `npm run build`. Serve `dist` with the v4 service on the same
 origin for cookie-based verification and subscriptions.
 
 ## Development
@@ -48,3 +50,12 @@ npm run build
 
 The Web component version is maintained in `VERSION` and `package.json`; use
 the repository version checker to validate their consistency.
+
+## Local development without Clusterx
+
+Run `npm run dev` and open the printed URL with `?demo=1`. This development-only
+mode uses synthetic fixtures, disables mail and admin access, and makes no
+requests to the queue. Regenerate `src/generated.ts` after editing the API by
+running `python scripts/generate_dashboard_types.py` from the repository root
+with the server dependencies installed. The generator uses an isolated npm
+command so it does not constrain the app's TypeScript version.

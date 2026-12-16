@@ -1,135 +1,74 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { api, errorMessage, monitorApiUrl } from "./api";
-import type { HistoryResponse, PolicyResponse, ServiceStatus, Snapshot } from "./types";
-import type { TrendRange } from "./navigation";
-
-export type ConnectionState = "connecting" | "live" | "reconnecting" | "polling";
-
-const historyPath = (range: TrendRange) => {
-  const since = new Date(Date.now() - range * 1_000).toISOString();
-  return `/history?limit=800&since=${encodeURIComponent(since)}`;
-};
-
-export function useMonitorData(historyRange: TrendRange) {
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [policy, setPolicy] = useState<PolicyResponse | null>(null);
-  const [serviceStatus, setServiceStatus] = useState<ServiceStatus | null>(null);
-  const [history, setHistory] = useState<HistoryResponse | null>(null);
-  const [error, setError] = useState("");
-  const [policyError, setPolicyError] = useState("");
-  const [statusError, setStatusError] = useState("");
-  const [historyError, setHistoryError] = useState("");
-  const [connection, setConnection] = useState<ConnectionState>("connecting");
-  const [refreshing, setRefreshing] = useState(false);
-  const [historyRefreshing, setHistoryRefreshing] = useState(false);
-  const [lastSuccessfulAt, setLastSuccessfulAt] = useState<number | null>(null);
-  const generation = useRef(0);
-  const historyGeneration = useRef(0);
-  const historyRangeRef = useRef(historyRange);
-  const refreshPromise = useRef<Promise<void> | null>(null);
-  const refreshAbort = useRef<AbortController | null>(null);
-  const historyAbort = useRef<AbortController | null>(null);
-
-  const refreshHistory = useCallback(async (range: TrendRange) => {
-    const requestGeneration = ++historyGeneration.current;
-    historyAbort.current?.abort();
-    const controller = new AbortController();
-    historyAbort.current = controller;
-    setHistoryRefreshing(true);
-    try {
-      const value = await api<HistoryResponse>(historyPath(range), { signal: controller.signal });
-      if (requestGeneration === historyGeneration.current && Array.isArray(value.points)) {
-        setHistory(value);
-        setHistoryError("");
-      }
-    } catch (reason) {
-      if (controller.signal.aborted) return;
-      if (requestGeneration === historyGeneration.current) setHistoryError(errorMessage(reason));
-    } finally {
-      if (requestGeneration === historyGeneration.current) setHistoryRefreshing(false);
-    }
-  }, []);
-
-  const refresh = useCallback(async () => {
-    if (refreshPromise.current) return refreshPromise.current;
-    const requestGeneration = ++generation.current;
-    refreshAbort.current?.abort();
-    const controller = new AbortController();
-    refreshAbort.current = controller;
-    setRefreshing(true);
-    const work = (async () => {
-      const [snapshotResult, policyResult, statusResult, historyResult] = await Promise.allSettled([
-        api<Snapshot>("/snapshots/latest", { signal: controller.signal }),
-        api<PolicyResponse>("/policy", { signal: controller.signal }),
-        api<ServiceStatus>("/status", { signal: controller.signal }),
-        api<HistoryResponse>(historyPath(historyRangeRef.current), { signal: controller.signal }),
-      ]);
-      if (requestGeneration !== generation.current || controller.signal.aborted) return;
-
-      if (snapshotResult.status === "fulfilled") {
-        setSnapshot((current) => {
-          if (!current) return snapshotResult.value;
-          const incoming = Date.parse(snapshotResult.value.generated_at);
-          const existing = Date.parse(current.generated_at);
-          return Number.isNaN(incoming) || Number.isNaN(existing) || incoming >= existing ? snapshotResult.value : current;
-        });
-        setError("");
-        setLastSuccessfulAt(Date.now());
-      } else setError(errorMessage(snapshotResult.reason));
-
-      if (policyResult.status === "fulfilled") { setPolicy(policyResult.value); setPolicyError(""); }
-      else setPolicyError(errorMessage(policyResult.reason));
-      if (statusResult.status === "fulfilled") { setServiceStatus(statusResult.value); setStatusError(""); }
-      else setStatusError(errorMessage(statusResult.reason));
-      if (historyResult.status === "fulfilled" && Array.isArray(historyResult.value.points)) {
-        setHistory(historyResult.value);
-        setHistoryError("");
-      } else if (historyResult.status === "rejected" && !controller.signal.aborted) {
-        setHistoryError(errorMessage(historyResult.reason));
-      }
-    })();
-    refreshPromise.current = work;
-    try { await work; } finally {
-      if (refreshPromise.current === work) refreshPromise.current = null;
-      if (requestGeneration === generation.current) setRefreshing(false);
-    }
-  }, []);
-
+import { useEffect, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, monitorApiUrl } from "./api";
+import { demo, type Dashboard } from "./types";
+export function useMonitorData() {
+  const client = useQueryClient();
+  const [connected, setConnected] = useState(false),
+    [failed, setFailed] = useState(false);
+  const [tick, setTick] = useState(Date.now);
+  const query = useQuery({
+    queryKey: ["dashboard"],
+    queryFn: ({ signal }) => api<Dashboard>("/dashboard", { signal }),
+    retry: 1,
+    refetchInterval: demo ? false : connected ? 120000 : 20000,
+    staleTime: 8000,
+  });
   useEffect(() => {
-    if (historyRangeRef.current === historyRange) return;
-    historyRangeRef.current = historyRange;
-    void refreshHistory(historyRange);
-  }, [historyRange, refreshHistory]);
-
-  useEffect(() => {
-    void refresh();
-    const stream = new EventSource(monitorApiUrl("/events"), { withCredentials: true });
-    stream.onopen = () => setConnection("live");
-    stream.addEventListener("snapshot", () => { setConnection("live"); void refresh(); });
-    stream.onerror = () => {
-      setConnection("reconnecting");
-      setError("实时连接已断开，正在通过轮询保持更新");
+    if (demo) return;
+    let stream: EventSource | undefined;
+    let expected = "";
+    const stop = () => {
+      stream?.close();
+      stream = undefined;
+      setConnected(false);
     };
-    const timer = window.setInterval(() => {
-      if (stream.readyState === EventSource.OPEN) return;
-      setConnection((current) => current === "live" ? current : "polling");
-      void refresh();
-    }, 30_000);
+    function start() {
+      if (document.hidden) {
+        stop();
+        return;
+      }
+      if (stream || !window.EventSource) return;
+      stream = new EventSource(monitorApiUrl("/events"), {
+        withCredentials: true,
+      });
+      stream.onopen = () => setConnected(true);
+      stream.onerror = () => setConnected(false);
+      stream.addEventListener("health", (e) =>
+        setFailed(Boolean(JSON.parse(e.data).failed)),
+      );
+      stream.addEventListener("snapshot", async (e) => {
+        setFailed(false);
+        const id = JSON.parse(e.data).snapshot_id;
+        if (!id) return;
+        expected = id;
+        if (client.isFetching({ queryKey: ["dashboard"] }))
+          await client.refetchQueries(
+            { queryKey: ["dashboard"] },
+            { cancelRefetch: false },
+          );
+        if (
+          stream &&
+          expected === id &&
+          client.getQueryData<Dashboard>(["dashboard"])?.snapshot_id !== id
+        )
+          void client.invalidateQueries({ queryKey: ["dashboard"] });
+      });
+    }
+    start();
+    const timer = setInterval(() => setTick(Date.now()), 10000);
+    document.addEventListener("visibilitychange", start);
     return () => {
-      generation.current += 1;
-      historyGeneration.current += 1;
-      refreshAbort.current?.abort();
-      refreshPromise.current = null;
-      historyAbort.current?.abort();
-      stream.close();
-      window.clearInterval(timer);
+      stop();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", start);
     };
-  }, [refresh]);
-
-  return {
-    snapshot, policy, serviceStatus, history,
-    error, policyError, statusError, historyError,
-    connection, refreshing, historyRefreshing, lastSuccessfulAt,
-    refresh,
-  };
+  }, [client]);
+  const data = query.data;
+  const stale =
+    !!data &&
+    (failed ||
+      query.isError ||
+      tick - Date.parse(data.generated_at) > data.interval_s * 2000);
+  return { ...query, stale, connected };
 }

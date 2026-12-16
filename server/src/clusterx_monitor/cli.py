@@ -145,7 +145,7 @@ def main() -> int:
             runtime, static_dir=args.static_dir, auth=auth,
             allowed_hosts=trusted_hosts, allowed_origins=args.allowed_origin,
         )
-        uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=False)
+        uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=False, timeout_graceful_shutdown=4)
         return 0
     except (ImportError, OSError, RuntimeError, ValueError) as error:
         print(f"clusterx monitor failed: {error}", file=sys.stderr)

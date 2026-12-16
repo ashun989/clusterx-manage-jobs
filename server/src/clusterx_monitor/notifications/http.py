@@ -54,6 +54,7 @@ class Followed(Target, Preferences):
     name: str
     state: str | None
     occurred_at: float | None
+    deliveries: list[dict] = Field(default_factory=list)
 
 
 class Session(BaseModel):
