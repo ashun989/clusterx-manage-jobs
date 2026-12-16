@@ -16,7 +16,7 @@ export const monitorApiUrl = (path: string) => `${apiBase}/api/v1${path}`;
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("demo"))
-    return (await import("./mock")).mock(path) as T;
+    return (await import("./mock")).mock(path, init) as T;
   const timeout = AbortSignal.timeout(15000);
   const response = await fetch(monitorApiUrl(path), {
     credentials: "include",

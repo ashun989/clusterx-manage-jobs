@@ -5,6 +5,14 @@
 Monitor 不创建、停止或修改 Clusterx 任务；任务生命周期仍由 Clusterx wrapper
 负责。
 
+## 训练规划与资源提醒
+
+在「训练规划」选择节点数和每节点 GPU 数，查看队列 GPU、CPU、内存余量和共享池内能同时满足规格的不同物理节点数。组内软配额单独展示。估算基于同一份快照，无法预留资源或保证调度成功。
+
+「节点分布」仅展示匿名余量。「容量历史」按有效快照计算满足比例，采集缺口不计为零。验证邮箱后可订阅持续满足指定规格的提醒。
+
+命令行支持 `capacity`、`pool`、`plan` 和 `availability`，详见[训练规划说明](skills/clusterx-manage-jobs/references/planning.md)。
+
 ## 组件与文档
 
 | 组件 | 内容 | 文档 |

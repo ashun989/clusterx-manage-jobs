@@ -306,6 +306,16 @@ def build_parser():
             period = child.add_mutually_exclusive_group()
             period.add_argument("--hours", type=int)
             period.add_argument("--days", type=int)
+    for command in ("capacity", "plan", "availability"):
+        child = sub.add_parser(command)
+        _add_output_options(child, snapshot=False)
+        if command != "capacity":
+            child.add_argument("--nodes", type=int, required=True)
+            child.add_argument("--gpus-per-node", type=int, required=True)
+        if command == "availability":
+            child.add_argument("--days", type=int, default=7)
+        if command == "plan":
+            child.add_argument("--user")
     watch = sub.add_parser("watch")
     watch.add_argument(
         "--view",
@@ -514,7 +524,32 @@ def main() -> int:
             if args.count is not None and args.count <= 0:
                 parser.error("--count must be positive")
             return _run_watch(args)
-        if args.command == "status":
+        if args.command == "capacity":
+            payload = _request(args.endpoint, "GET", "/api/v1/capacity")
+        elif args.command == "pool" and args.snapshot == "latest":
+            payload = _request(args.endpoint, "GET", "/api/v1/pool")
+            payload["freshness"] = {"stale": False}
+        elif args.command in ("plan", "availability"):
+            if not 1 <= args.nodes <= 5000 or not 1 <= args.gpus_per_node <= 1024:
+                parser.error("节点数量或每节点 GPU 数无效")
+            request = dict(gpu=args.gpus_per_node, nodes=args.nodes)
+            if args.command == "plan":
+                payload = _request(
+                    args.endpoint,
+                    "POST",
+                    "/api/v1/planning/estimate",
+                    json=dict(**request, user=_configured_user(args.user)),
+                )
+            else:
+                if not 1 <= args.days <= 30:
+                    parser.error("统计范围应为 1 到 30 天")
+                payload = _request(
+                    args.endpoint,
+                    "GET",
+                    "/api/v1/planning/history",
+                    params=dict(**request, days=args.days),
+                )
+        elif args.command == "status":
             payload = _request(args.endpoint, "GET", "/api/v1/status")
         elif args.command == "policy":
             payload = _request(args.endpoint, "GET", "/api/v1/policy")
@@ -571,7 +606,7 @@ def main() -> int:
         print(f"monitor: {error}", file=sys.stderr)
         return EXIT_USAGE
     except (KeyError, TypeError, AttributeError):
-        print("Monitor 响应格式异常，请核对 v5 接口和服务状态", file=sys.stderr)
+        print("Monitor 响应格式异常，请核对 v6 接口和服务状态", file=sys.stderr)
         return EXIT_UNAVAILABLE
     except ApiError as error:
         if error.status in (400, 410, 422):

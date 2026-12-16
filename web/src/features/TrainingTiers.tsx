@@ -33,7 +33,7 @@ export function TrainingTiers({ tiers }: { tiers: Dashboard["training_tiers"] })
           : "请输入有效的正整数"}</output>
       </div>
       {valid && <code>--num-nodes {n} --gpus-per-task {tier.gpu}</code>}
-      <small>clusterx-exec v5.1 可自动补齐 CPU 和内存。此处仅计算申请量，实际调度以平台为准。</small>
+      <small>clusterx-exec 可自动补齐 CPU 和内存。此处仅计算申请量，实际调度以平台为准。</small>
     </section>
   );
 }

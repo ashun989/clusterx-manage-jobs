@@ -67,7 +67,7 @@ def inspect_target(
         if check_version:
             status = read(endpoint, "status")
             version = status.get("version", "")
-            result.update(server_version=version, compatible=version.startswith("5."))
+            result.update(server_version=version, compatible=version.startswith("6."))
             if not result["compatible"]:
                 return result, None
         d = pt.prepare(read(endpoint, "dashboard"))

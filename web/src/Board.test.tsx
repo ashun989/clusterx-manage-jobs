@@ -16,6 +16,7 @@ import { type Dashboard, type Report } from "./types";
 import { useState } from "react";
 import { version } from "../package.json";
 import { Metrics } from "./features/Overview";
+import { Supply } from "./features/Supply";
 import { WaitPanel } from "./features/Pool";
 import { Attention } from "./features/Attention";
 import { ReleaseNotes, DeveloperContact } from "./features/BoardInfo";
@@ -328,4 +329,14 @@ it("shows per-node tiers from the policy and multiplies only the totals", () => 
   expect(spec.queryByText(/--num-nodes/)).toBeNull();
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "false");
+});
+
+it("links current supply to the planner and clearly marks stale samples", () => {
+  const jump = vi.fn();
+  const { rerender } = render(<Supply d={d} jump={jump} stale={false} />);
+  fireEvent.click(screen.getByRole("button", { name: "规划训练" }));
+  expect(jump).toHaveBeenCalledWith({ view: "plan" });
+  expect(screen.getByText("标准训练余量")).toBeInTheDocument();
+  rerender(<Supply d={d} jump={jump} stale />);
+  expect(screen.getByText("等待可靠采样")).toBeInTheDocument();
 });

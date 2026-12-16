@@ -295,6 +295,9 @@ export function History({
           >
             GPU 排名与功耗
           </button>
+          <button onClick={() => jump({ view: "history", mode: "capacity" })}>
+            训练容量
+          </button>
         </div>
         <select
           aria-label="统计对象"

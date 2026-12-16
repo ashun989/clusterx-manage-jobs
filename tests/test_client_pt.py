@@ -1,4 +1,4 @@
-"""Client contract tests against synthetic Monitor v5 payloads."""
+"""Client contract tests against synthetic Monitor v6 payloads."""
 
 import contextlib
 from datetime import datetime, timezone
@@ -83,7 +83,19 @@ class ClientTest(TestCase):
 
     def run_cli(self, *args, who="a", expected=0):
         def fetch(endpoint, method, path, **kw):
+            if path.endswith("/planning/estimate"):
+                self.assertEqual(method, "POST")
+                return kw["json"]
             self.assertEqual(method, "GET")
+            if path.endswith("/capacity"):
+                return {"standard_gpu": 21}
+            if path.endswith("/planning/history"):
+                return kw["params"]
+            if path.endswith("/pool"):
+                return {
+                    "pool": self.board["capacity"]["pool"],
+                    "generated_at": self.board["generated_at"],
+                }
             if path.endswith("/dashboard"):
                 return self.board
             if path.endswith("/policy"):
@@ -108,6 +120,17 @@ class ClientTest(TestCase):
                 status = e.code
             self.assertEqual(status, expected)
         return json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_planning(self):
+        self.assertEqual(self.run_cli("capacity")["standard_gpu"], 21)
+        spec = ["--nodes", "2", "--gpus-per-node", "4"]
+        self.assertEqual(self.run_cli("plan", *spec), dict(gpu=4, nodes=2, user="a"))
+        self.assertEqual(
+            self.run_cli("availability", *spec, "--days", "7"),
+            dict(gpu=4, nodes=2, days=7),
+        )
+        self.run_cli("plan", "--nodes", "0", expected=2)
+        self.run_cli("availability", "--days", "31", expected=2)
 
     def test_balances_and_scoped_views(self):
         self.assertEqual(self.run_cli("overview")["group_targets"]["difference_gpu"], 0)

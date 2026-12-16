@@ -37,6 +37,16 @@ def message(store, item, username):
         msg.set_content(f"你的验证码是 {store.code(item['ref'])}，10 分钟内有效。")
         return msg
     payload = json.loads(item["payload"])
+    if item["category"] == "capacity":
+        nodes,gpu=payload["nodes"],payload["gpu"]
+        token=item["ref"]+"."+store.digest("pt-unsubscribe",item["ref"])
+        msg["Subject"]=f"PT Monitor · {nodes} 节点 × {gpu} 卡的训练资源已满足估算条件"
+        msg.set_content(f"截至 {timestamp(payload['at'])}（北京时间），资源条件持续满足 {payload['minutes']} 分钟。"
+                        f"按队列和共享池余量估算，可容纳 {payload['available']} 个 {gpu} 卡节点。"
+                        f"资源未预留，实际调度以平台为准。\n"
+                        f"查看规划 {store.origin}/?view=plan&nodes={nodes}&gpu={gpu}\n"
+                        f"取消资源提醒 {store.origin}/#unsubscribe={token}\n")
+        return msg
     code = "queue.wait" if item["rule"].startswith("queue.wait.") else item["rule"]
     label = RULES[code].label
     detail = store.origin + "/?" + urlencode({

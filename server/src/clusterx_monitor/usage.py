@@ -6,7 +6,7 @@ import math
 from datetime import datetime, timezone
 from typing import Literal
 from pydantic import BaseModel
-from . import resource_history
+from . import resource_history, planner
 
 Scope = Literal["queue", "group", "user"]
 DDL = (
@@ -29,6 +29,8 @@ CREATE INDEX IF NOT EXISTS pt_event_uid ON pt_events(uid,ts);
 CREATE INDEX IF NOT EXISTS pt_event_ts ON pt_events(ts);
 """
 )
+
+DDL += planner.DDL
 
 
 class Point(BaseModel):
@@ -110,6 +112,7 @@ def sample(snapshot):
         rows,
         events,
         resource_history.sample(snapshot, jobs),
+        planner.sample(snapshot),
     )
 
 
@@ -126,12 +129,16 @@ def persist(db, sid, ts, data, previous):
                 ).fetchone()
             )
         }
-    interval, complete, rows, events, resources = data
+    interval, complete, rows, events, resources, capacity = data
     db.execute(
         "INSERT INTO resource_samples VALUES(?,?,?,?,?,?)",
         (sid, ts, interval, *resources),
     )
     db.execute("INSERT INTO pt_samples VALUES(?,?,?)", (sid, interval, complete))
+    db.executemany(
+        "INSERT INTO pt_capacity VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        ((sid, ts, *r) for r in capacity),
+    )
     db.executemany(
         "INSERT INTO pt_usage VALUES(?,?,?,?,?,?,?,?,?,?)",
         ((sid, *row) for row in rows),

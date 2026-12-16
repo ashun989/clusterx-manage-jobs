@@ -221,12 +221,20 @@ def evaluate(raw, policy):
             attributed_gpu=sum(w["total_gpu"] for w in rows),
         ),
     )
+    from .planner import inventory
+
+    snap["planning"] = inventory(snap)
     for row in waiting:
         if row.get("cpu_spot"):
             if snap["queues"]["spot"]["cpu"]:
                 row["wait_check"] = spot_wait(row, snap["queues"]["spot"])
             continue
-        row["wait_check"] = wait_check(row, snap["capacity"], complete=complete)
+        row["wait_check"] = wait_check(
+            row,
+            snap["capacity"],
+            complete=complete,
+            plans=snap["planning"]["tiers"] if row["type"] == "trainingJob" else (),
+        )
     snap["telemetry_status"] = (
         "unavailable"
         if not snap["telemetry_available"]

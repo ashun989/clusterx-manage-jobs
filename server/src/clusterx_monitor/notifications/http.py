@@ -8,6 +8,7 @@ from fastapi.security import APIKeyCookie
 from pydantic import BaseModel, ConfigDict, Field
 
 from .rules import QUEUE_MINUTES, RULES, UID, default_events, identity, key_for
+from . import capacity
 from .store import API, COOKIE, SESSION_TTL, RateLimit, email_address
 
 
@@ -223,6 +224,28 @@ def router(store, runtime):
             raise HTTPException(422,"不支持的提醒")
         save(store,email,scope,payload)
         return account_info(request)
+
+    @routes.get("/capacity",dependencies=authenticated)
+    def get_capacity(request:Request):
+        _,email=guard(request)
+        return {"watch":capacity.current(store,email,scope)}
+
+    @routes.post("/capacity",dependencies=authenticated,openapi_extra=csrf_header)
+    def save_capacity(request:Request,payload:capacity.Watch):
+        _,email=guard(request,write=True)
+        snap=runtime.snapshots.latest()
+        if not snap or not any(t["gpu"]==payload.gpu for t in snap.get("training_tiers",[])):
+            raise HTTPException(422,"训练规格不可用")
+        if payload.account is not None and not any(u["user"]==payload.account for u in snap["users"]):
+            raise HTTPException(422,"请选择有效的组内账号")
+        capacity.save(store,email,scope,payload)
+        return {"watch":capacity.current(store,email,scope)}
+
+    @routes.delete("/capacity",dependencies=authenticated,openapi_extra=csrf_header)
+    def delete_capacity(request:Request):
+        _,email=guard(request,write=True)
+        capacity.save(store,email,scope,None)
+        return {"watch":None}
 
     @routes.post("/unsubscribe")
     def unsubscribe(payload: Unsubscribe, request: Request) -> dict[str, bool]:

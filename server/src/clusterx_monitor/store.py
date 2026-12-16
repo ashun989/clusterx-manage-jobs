@@ -439,6 +439,17 @@ class SnapshotStore:
         with self._lock:
             return self._meta.copy(), self._encoded
 
+    def planning_view(self):
+        # Published snapshots are immutable. Copy only inputs needed for
+        # planning, avoiding workers, device telemetry and history queries.
+        with self._lock:
+            if not self._items or self.last_error:
+                return None
+            d=next(reversed(self._items.values()))
+            if not d.get("planning") or time.time()-_timestamp(d["generated_at"])>d["interval_s"]*2:
+                return None
+            return {key:d[key] for key in ("planning","queues","capacity","groups","users","generated_at","snapshot_id")}
+
     def task(self, sid, uid):
         with self._lock:
             snap = self._items.get(sid)

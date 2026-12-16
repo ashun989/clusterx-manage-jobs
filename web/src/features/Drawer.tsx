@@ -220,6 +220,26 @@ export function Drawer({
                   <p>推理部署按服务规格和副本数估算，实际分配以平台为准。</p>
                 )}
                 <WaitPanel check={t.wait_check} />
+                {t.type === "trainingJob" &&
+                  t.wait_check?.comparisons.map((row) =>
+                    (row.resource === "matching_nodes" ||
+                      row.resource === "whole_nodes") &&
+                    row.needed &&
+                    t.waiting_gpu ? (
+                      <a
+                        className="watchlink6"
+                        key={row.resource}
+                        href={
+                          "?view=plan&gpu=" +
+                          t.waiting_gpu / row.needed +
+                          "&nodes=" +
+                          row.needed
+                        }
+                      >
+                        规划尚未分配的节点 ↗
+                      </a>
+                    ) : null,
+                  )}
                 <dl>
                   {Object.entries({
                     ...(t.cpu_spot

@@ -98,6 +98,9 @@ export function Account({
           >
             查看本组 <ChevronRight size={14} />
           </button>
+          <button className="plain" onClick={() => jump({ view: "plan" })}>
+            规划训练 <ChevronRight size={14} />
+          </button>
           <div className="mine-details">
             <span>
               训练 {user.usage.training_gpu} 卡　推理 {user.usage.inference_gpu}{" "}

@@ -92,7 +92,7 @@ wrapper hard-checks both CPU and memory per task before invoking Clusterx.
 
 For P training on `n2ls.ie.i60b`, choose 1, 2, 4 or 8 GPUs per node.
 `clusterx-preflight --json` lists the effective tiers in
-`checks.training_policy.tiers`. Client 5.1 fills missing CPU and memory
+`checks.training_policy.tiers`. Client 6 fills missing CPU and memory
 at 14 cores and 120 GiB per GPU and rejects explicit mismatches.
 Use integer GiB or an equivalent value such as `120GiB`.
 Zero-GPU training retains its separate upper limits.
@@ -114,3 +114,14 @@ pytest -q
 ```
 
 See [docs/release.md](../docs/release.md) for the combined artifact build.
+
+## PT resource planning
+
+```bash
+clusterx-monitor-cli capacity
+clusterx-monitor-cli pool --format json
+clusterx-monitor-cli plan --nodes 4 --gpus-per-node 8
+clusterx-monitor-cli availability --nodes 4 --gpus-per-node 8 --days 7
+```
+
+Use the matching server for these read-only requests. Historical rates count valid samples. Capacity is advisory and uses one physical host per requested node.

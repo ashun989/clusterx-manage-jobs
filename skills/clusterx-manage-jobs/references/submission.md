@@ -27,7 +27,7 @@
 2. For SSP, require a non-empty job name of at most 32 Unicode characters.
    Shorten it before previewing; the service rejects longer names before job
    creation.
-3. Check [resource policy](resource-policy.md). For GPU runs, keep explicitly requested resources and let Client 5.1 fill missing CPU or memory. Verify the preview per node and in total. Resolve training limits for the
+3. Check [resource policy](resource-policy.md). For GPU runs, keep explicitly requested resources and let Client 6 fill missing CPU or memory. Verify the preview per node and in total. Resolve training limits for the
    same project and queue. Use Monitor for estimates only when the target matches.
 4. Validate mounts. Accept `TYPE:ID:PATH[:SUBDIR][:ACCESS_MODE]` or a JSON
    object with an optional `access_mode`. Keep JSON quoted as one shell argument;

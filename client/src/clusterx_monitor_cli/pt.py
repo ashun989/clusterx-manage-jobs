@@ -11,7 +11,8 @@ REASONS = {
     "queue": "队列配额不足",
     "pool": "共享池未分配卡不足",
     "both": "队列配额与共享池余量均不足",
-    "fragmented": "完整空闲节点不足，可能有资源碎片",
+    "fragmented": "满足单节点卡数的物理节点不足",
+    "host_resources": "物理节点剩余 CPU 或内存不足",
     "no_shortfall": "未观察到资源缺口，调度原因未知",
     "unknown": "采样过期或信息不足，原因未知",
     "inactive": "当前没有待分配的资源请求",
@@ -22,7 +23,7 @@ def prepare(board):
     if not isinstance(board, dict) or not {"elastic", "spot"} <= set(
         board.get("queues") or {}
     ):
-        raise ValueError("需要 PT Monitor v5 双队列接口")
+        raise ValueError("需要 PT Monitor v6 双队列接口")
     try:
         age = (
             time.time()
@@ -184,7 +185,19 @@ def estimate(board, user, nodes, gpu, cpu, memory):
     ]
     if gpu:
         left.append(("pool_gpu", total, pool.get("remaining_gpu")))
-        if gpu == pool.get("gpu_per_node"):
+        tier = next(
+            (
+                t
+                for t in (board.get("planning") or {}).get("tiers", [])
+                if (t["gpu"], t["cpu"], t["memory_gib"]) == (gpu, cpu, memory)
+            ),
+            None,
+        )
+        if tier:
+            left.append(("matching_nodes", nodes, tier["pool_nodes"]))
+            result["capacity_nodes"] = tier["fits"]
+            result["constraints"] = tier["limits"]
+        elif gpu == pool.get("gpu_per_node"):
             left.append(("whole_nodes", nodes, pool.get("whole_nodes")))
     result["shortfalls"] = {
         k: None if remaining is None else max(0, need - remaining)

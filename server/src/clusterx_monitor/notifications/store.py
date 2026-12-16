@@ -60,7 +60,8 @@ class Store:
         with closing(self.connect()) as db:
             db.execute("PRAGMA journal_mode=WAL")
             from .account import DDL
-            db.executescript(DDL + """
+            from . import capacity
+            db.executescript(capacity.DDL + DDL + """
                 CREATE TABLE IF NOT EXISTS challenge (
                     id TEXT PRIMARY KEY, email TEXT NOT NULL, source TEXT NOT NULL,
                     created REAL NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, used INTEGER NOT NULL DEFAULT 0);
@@ -251,6 +252,7 @@ class Store:
             return False
         with self.transaction() as db:
             self.remove(db, identifier)
+            db.execute("DELETE FROM capacity_watch WHERE id=?", (identifier,))
         return True
 
     def observe(self, snapshot, policy):
@@ -261,6 +263,7 @@ class Store:
             return
         from .account import sync
         sync(self,snapshot)
+        from . import capacity
         with self.transaction(write=False) as db:
             targets = {(r["kind"], r["uid"]): r["id"] for r in db.execute("""SELECT t.* FROM target t
                 WHERE t.cluster=? AND t.queue=? AND (t.state IS NULL OR t.state NOT IN ('COMPLETED','FAILED','TERMINATED'))
@@ -287,6 +290,8 @@ class Store:
         if batch:
             with self.transaction() as db:
                 db.executemany("INSERT OR IGNORE INTO observation VALUES (?,?,?,?)", batch.values())
+
+        capacity.observe(self,snapshot,at,policy.refresh_seconds)
 
     def consume(self):
         with self.transaction() as db:
@@ -385,6 +390,9 @@ class Store:
 
     @staticmethod
     def recipient(db, item):
+        if item["category"] == "capacity":
+            return db.execute("SELECT email FROM capacity_watch WHERE id=? AND since IS NOT NULL AND fired=?",
+                (item["ref"],json.loads(item["payload"])["at"])).fetchone()
         if item["category"] == "verify":
             return db.execute("SELECT email FROM challenge WHERE id=? AND used=0 AND attempts<5",
                               (item["ref"],)).fetchone()
@@ -433,6 +441,7 @@ class Store:
     def prune(self):
         now = self.clock()
         with self.transaction() as db:
+            db.execute("DELETE FROM capacity_watch WHERE expires<=?",(now,))
             db.execute("DELETE FROM challenge WHERE created<?", (now - 3600,))
             db.execute("DELETE FROM session WHERE expires<=?", (now,))
             db.execute("DELETE FROM observation WHERE expires<?", (now,))

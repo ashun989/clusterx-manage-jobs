@@ -83,6 +83,7 @@ export function PoolInfo({ c, open }: { c: Capacity; open: boolean }) {
 const titles = {
   pool: "共享池不足",
   fragmented: "整机不足",
+  host_resources: "单机资源不足",
   queue: "队列额度不足",
   both: "两项均不足",
   unknown: "信息不足",
@@ -92,6 +93,7 @@ const labels = {
   queue_gpu: "队列 GPU（卡）",
   pool_gpu: "共享池 GPU（卡）",
   whole_nodes: "全卡空闲（台）",
+  matching_nodes: "匹配规格（台）",
   cpu: "队列 CPU（核）",
   memory: "队列内存（GiB）",
 };
@@ -99,6 +101,7 @@ const isShort = (check: Check) =>
   check.state === "queue" ||
   check.state === "pool" ||
   check.state === "both" ||
+  check.state === "host_resources" ||
   check.state === "fragmented";
 export function WaitBadge({ check }: { check: Task["wait_check"] }) {
   if (!check) return null;
@@ -147,11 +150,15 @@ export function WaitPanel({ check }: { check: Task["wait_check"] }) {
           ? "任务申请量或资源归属不完整，暂不推断排队原因。"
           : check.state === "unknown"
             ? "部分申请量或余量未知，暂时无法判断瓶颈。"
-            : check.state === "fragmented"
-              ? "共享池未分配卡数够，但全卡空闲的节点数少于任务还需的整机数。"
-              : check.state === "no_shortfall"
-                ? "已知资源总量足够，仍可能受节点分布、优先级或调度策略影响。"
-                : "已扣除分配给该任务的资源。缺口按当前快照逐项比较，不能据此认定外组超额。"}
+            : check.state === "host_resources"
+              ? "满足卡数的物理节点仍有 CPU 或内存缺口。"
+              : check.state === "fragmented"
+                ? check.comparisons.some((r) => r.resource === "whole_nodes")
+                  ? "共享池未分配卡数够，但全卡空闲的节点数少于任务还需的整机数。"
+                  : "共享池未分配卡数够，但满足单节点卡数的物理机不足，资源存在碎片。"
+                : check.state === "no_shortfall"
+                  ? "已知资源总量足够，仍可能受节点分布、优先级或调度策略影响。"
+                  : "已扣除分配给该任务的资源。缺口按当前快照逐项比较，不能据此认定外组超额。"}
       </p>
       <small>仅供排查，具体原因以平台调度事件为准。</small>
     </section>

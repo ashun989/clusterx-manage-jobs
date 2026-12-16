@@ -4,6 +4,91 @@
  */
 
 export interface paths {
+    "/api/v1/capacity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Capacity */
+        get: operations["capacity_api_v1_capacity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/planning/tiers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tiers */
+        get: operations["tiers_api_v1_planning_tiers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pool": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Pool */
+        get: operations["pool_api_v1_pool_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/planning/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Plan */
+        post: operations["plan_api_v1_planning_estimate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/planning/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_v1_planning_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dashboard": {
         parameters: {
             query?: never;
@@ -156,7 +241,7 @@ export interface components {
              * Resource
              * @enum {string}
              */
-            resource: "queue_gpu" | "pool_gpu" | "cpu" | "memory" | "whole_nodes";
+            resource: "queue_gpu" | "pool_gpu" | "cpu" | "memory" | "whole_nodes" | "matching_nodes";
             /** Needed */
             needed: number | null;
             /** Remaining */
@@ -166,6 +251,7 @@ export interface components {
         };
         /** Dashboard */
         Dashboard: {
+            planning?: components["schemas"]["Inventory"] | null;
             /**
              * Training Tiers
              * @default []
@@ -334,6 +420,21 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** Inventory */
+        Inventory: {
+            /** Tiers */
+            tiers: components["schemas"]["Tier"][];
+            /** Standard Gpu */
+            standard_gpu: number | null;
+            /** Total Standard Gpu */
+            total_standard_gpu: number | null;
+            /** Constraints */
+            constraints: string[];
+            /** Usable Whole */
+            usable_whole: number | null;
+            /** Blocked Nodes */
+            blocked_nodes: number | null;
+        };
         /** Member */
         Member: {
             usage: components["schemas"]["Breakdown"];
@@ -396,6 +497,26 @@ export interface components {
         };
         /** Pool */
         Pool: {
+            /**
+             * Fragmented Nodes
+             * @default 0
+             */
+            fragmented_nodes: number;
+            /**
+             * Fragmented Gpu
+             * @default 0
+             */
+            fragmented_gpu: number;
+            /**
+             * Busy Nodes
+             * @default 0
+             */
+            busy_nodes: number;
+            /**
+             * Excluded Nodes
+             * @default 0
+             */
+            excluded_nodes: number;
             /** Total Gpu */
             total_gpu: number;
             /** Remaining Gpu */
@@ -471,6 +592,17 @@ export interface components {
             partial_samples: number;
             /** Wait Distribution */
             wait_distribution: number[];
+        };
+        /** Request */
+        Request: {
+            /** Gpu */
+            gpu: number;
+            /** Nodes */
+            nodes: number;
+            /** User */
+            user?: string | null;
+            /** Snapshot Id */
+            snapshot_id?: string | null;
         };
         /** ResourcePoint */
         ResourcePoint: {
@@ -610,6 +742,27 @@ export interface components {
             resource_violation: boolean;
             wait_check?: components["schemas"]["WaitCheck"] | null;
         };
+        /** Tier */
+        Tier: {
+            /** Gpu */
+            gpu: number;
+            /** Cpu */
+            cpu: number;
+            /** Memory Gib */
+            memory_gib: number;
+            /** Machine Type */
+            machine_type: string;
+            /** Queue Nodes */
+            queue_nodes: number | null;
+            /** Gpu Nodes */
+            gpu_nodes: number | null;
+            /** Pool Nodes */
+            pool_nodes: number | null;
+            /** Fits */
+            fits: number | null;
+            /** Limits */
+            limits: string[];
+        };
         /** TrainingTier */
         TrainingTier: {
             /** Machine Type */
@@ -640,7 +793,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "queue" | "pool" | "both" | "fragmented" | "unknown" | "no_shortfall";
+            state: "queue" | "pool" | "both" | "fragmented" | "host_resources" | "unknown" | "no_shortfall";
             /** Comparisons */
             comparisons: components["schemas"]["Comparison"][];
         };
@@ -653,6 +806,132 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    capacity_api_v1_capacity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    tiers_api_v1_planning_tiers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    pool_api_v1_pool_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    plan_api_v1_planning_estimate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Request"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_v1_planning_history_get: {
+        parameters: {
+            query: {
+                gpu: number;
+                nodes: number;
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     dashboard_api_v1_dashboard_get: {
         parameters: {
             query?: never;

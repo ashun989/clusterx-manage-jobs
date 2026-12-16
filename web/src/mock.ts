@@ -1,7 +1,69 @@
 // Synthetic development fixtures, excluded from production builds.
-export function mock(path: string) {
+export function mock(path: string, init?: RequestInit) {
   const url = new URL(path, "http://localhost"),
     now = Date.now();
+  if (url.pathname === "/pool")
+    return {
+      snapshot_id: "demo",
+      pool: {
+        bins: [
+          { size: 8, gpu: 2, cpu: 28, memory_gib: 240, count: 3 },
+          { size: 8, gpu: 0, cpu: 0, memory_gib: 0, count: 247 },
+        ],
+      },
+    };
+  if (url.pathname === "/planning/history") {
+    const ts = Math.floor(now / 3600000) * 3600;
+    return {
+      samples: 12,
+      known: 12,
+      hits: 6,
+      rate: 0.5,
+      first: ts - 39600,
+      last: ts,
+      cells: [{ day: 2, hour: 12, hits: 6, known: 12 }],
+      points: Array.from({ length: 12 }, (_, i) => ({
+        ts: ts - 3600 * (11 - i),
+        fits: i % 3,
+        free: i,
+        whole: i,
+        fragments: i,
+        waiting: i,
+        standard: i,
+      })),
+    };
+  }
+  if (url.pathname === "/planning/estimate") {
+    const { gpu, nodes, user } = JSON.parse(String(init?.body)),
+      count = gpu <= 2 ? 3 : 0;
+    return {
+      fits: count >= nodes,
+      flags: "",
+      checks: [
+        ["gpu", nodes * gpu, 160],
+        ["cpu", nodes * gpu * 14, 2000],
+        ["memory", nodes * gpu * 120, 17000],
+        ["pool", nodes * gpu, 6],
+        ["nodes", nodes, count],
+      ].map(([resource, need, remaining]) => ({
+        resource,
+        need,
+        remaining,
+        shortfall: Math.max(0, Number(need) - Number(remaining)),
+      })),
+      group: user
+        ? {
+            name: "demo",
+            current: 48,
+            after: 48 + nodes * gpu,
+            quota: 80,
+            personal: 16,
+            other_waiting: 32,
+          }
+        : null,
+      alternatives: [{ nodes: 1, gpu: 2 }],
+    };
+  }
   const telemetry = {
     gpu_compute_util_avg_pct: 64.3,
     gpu_memory_util_avg_pct: 48,
@@ -138,8 +200,29 @@ export function mock(path: string) {
         },
       },
       snapshot_id: "demo",
+      planning: {
+        standard_gpu: 141,
+        total_standard_gpu: 392,
+        constraints: ["memory"],
+        usable_whole: 0,
+        blocked_nodes: 0,
+        tiers: [1, 2, 4, 8].map((gpu) => ({
+          gpu,
+          cpu: gpu * 14,
+          memory_gib: gpu * 120,
+          machine_type: "example.gpu",
+          queue_nodes: Math.floor(141 / gpu),
+          pool_nodes: gpu <= 2 ? 3 : 0,
+          gpu_nodes: gpu <= 2 ? 3 : 0,
+          fits: gpu <= 2 ? 3 : 0,
+          limits: ["pool"],
+        })),
+      },
       training_tiers: [1, 2, 4, 8].map((gpu) => ({
-        machine_type: "example.gpu", gpu, cpu: gpu * 14, memory_gib: gpu * 120,
+        machine_type: "example.gpu",
+        gpu,
+        cpu: gpu * 14,
+        memory_gib: gpu * 120,
       })),
       generated_at: new Date().toISOString(),
       interval_s: 60,
@@ -156,6 +239,10 @@ export function mock(path: string) {
           eligible_nodes: 250,
           allocated_gpu: 1994,
           unallocated_gpu: 6,
+          fragmented_nodes: 3,
+          fragmented_gpu: 6,
+          excluded_nodes: 0,
+          busy_nodes: 247,
           whole_nodes: 0,
           gpu_per_node: 8,
           oversubscription_ratio: 1.1,

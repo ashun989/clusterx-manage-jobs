@@ -22,7 +22,7 @@ Read `checks.training_policy.tiers` from preflight. The current PT machine
 | 8 | 112 | 960 |
 
 Use `--gpus-per-task` for cards per node and `--num-nodes` for node count.
-Omit CPU and memory when unspecified. Client 5.1 fills either missing field,
+Omit CPU and memory when unspecified. Client 6 fills either missing field,
 then reports `per_node`, `auto_filled` and job totals. For example, two nodes with
 four GPUs each require 56 CPU and 480 GiB per node, 112 CPU and 960 GiB total.
 Explicit lower or higher values and unsupported counts such as three GPUs

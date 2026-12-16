@@ -11,6 +11,16 @@ import { type Jump, warning, demo } from "./types";
 import { DeveloperContact, ReleaseNotes } from "./features/BoardInfo";
 import "./styles.css";
 import "./board.css";
+import "./planning.css";
+import { Supply } from "./features/Supply";
+const Planner = lazy(() =>
+  import("./features/Planner").then((m) => ({ default: m.Planner })),
+);
+const CapacityHistory = lazy(() =>
+  import("./features/CapacityHistory").then((m) => ({
+    default: m.CapacityHistory,
+  })),
+);
 const Drawer = lazy(() =>
   import("./features/Drawer").then((m) => ({ default: m.Drawer })),
 );
@@ -22,6 +32,7 @@ const Admin = lazy(() =>
 );
 const tabs = {
   overview: "资源总览",
+  plan: "训练规划",
   tasks: "任务中心",
   members: "成员与分组",
   history: "历史分析",
@@ -65,6 +76,11 @@ function Board() {
     if ((params.view || "overview") !== page) window.scrollTo(0, 0);
   };
   const props = { me, active, onActive, jump };
+  const choose = (u: string) => {
+    select(u);
+    localStorage.setItem(key, u);
+    if (f.user) jump({ ...f, user: u }, true);
+  };
   const quality = d?.warnings.map(warning) ?? [];
   return (
     <>
@@ -177,16 +193,9 @@ function Board() {
             )}
             {page === "overview" && (
               <>
+                <Supply d={d} jump={jump} stale={q.stale} />
                 <Metrics d={d} jump={jump} />
-                <Account
-                  d={d}
-                  {...props}
-                  choose={(u) => {
-                    select(u);
-                    localStorage.setItem(key, u);
-                    if (f.user) jump({ ...f, user: u }, true);
-                  }}
-                />
+                <Account d={d} {...props} choose={choose} />
                 <Overview d={d} jump={jump} dark={dark} />
               </>
             )}
@@ -197,7 +206,20 @@ function Board() {
               <Members d={d} {...props} group={f.group ?? ""} />
             )}
             <Suspense fallback={<div className="empty">加载中…</div>}>
-              {page === "history" && (
+              {page === "plan" && (
+                <Planner
+                  d={d}
+                  f={f}
+                  me={me}
+                  choose={choose}
+                  stale={q.stale}
+                  jump={jump}
+                />
+              )}
+              {page === "history" && f.mode === "capacity" && (
+                <CapacityHistory d={d} f={f} jump={jump} />
+              )}
+              {page === "history" && f.mode !== "capacity" && (
                 <History d={d} f={f} jump={jump} dark={dark} />
               )}
               {f.task && (

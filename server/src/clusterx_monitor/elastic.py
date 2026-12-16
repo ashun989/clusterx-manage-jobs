@@ -206,7 +206,8 @@ def normalize(cluster, raw, kind, state, now, workers=(), *, spot=False):
             shapes[0][1]["gpu"]
             if waiting
             and kind == "trainingJob"
-            and len(shapes) == 1
+            and shapes
+            and all(s == shapes[0][1] for n, s in shapes)
             and all(p["gpu"] == shapes[0][1]["gpu"] for p in places)
             else None
         ),

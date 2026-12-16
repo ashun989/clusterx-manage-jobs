@@ -12,6 +12,7 @@ from . import resource_history as rh
 from .usage import Report, Scope, report
 from .queues import Queues, Breakdown
 from .capacity import Pool, WaitCheck
+from . import planner
 
 
 class Meter(BaseModel):
@@ -141,6 +142,7 @@ class TrainingTier(BaseModel):
 
 
 class Dashboard(BaseModel):
+    planning: planner.Inventory | None = None
     training_tiers: list[TrainingTier] = []
     queues: Queues
     snapshot_id: str
@@ -201,6 +203,7 @@ def encode(snapshot):
 def router(runtime):
     routes = APIRouter(prefix="/api/v1")
     store = runtime.snapshots
+    planner.routes(routes, store)
     gate = asyncio.Semaphore(2)
     cache = {}
     pending = {}

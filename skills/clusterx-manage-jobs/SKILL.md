@@ -5,7 +5,11 @@ description: Manage PT/SSP Clusterx training jobs and inspect PT Monitor GPU quo
 
 # Clusterx on PT
 
-Use the standalone Client v5.1.0 or newer in the v5 series. Check `clusterx-monitor-cli --version` if the installed client is uncertain. The Skill includes no executable client. Codex and Antigravity can use the same files.
+Use the standalone Client v6 with a v6 server. Check `clusterx-monitor-cli --version` if the installed client is uncertain. The Skill includes no executable client. Codex and Antigravity can use the same files.
+
+## Plan P training
+
+Read [planning](references/planning.md) for questions about whole hosts, fragmentation, how many nodes fit, historic availability and capacity reminders. Use the same target and account as the proposed run. A plan is read-only and grants no permission to submit or to subscribe.
 
 ## Choose the data source
 

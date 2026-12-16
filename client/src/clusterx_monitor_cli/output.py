@@ -148,6 +148,44 @@ def _readable(payload):
             "status": "状态",
         }
         return [{labels.get(k, k): r.get(k) for k in keys} for r in payload]
+    if "checks" in payload and "tier" in payload:
+        return {
+            "采样": payload["generated_at"],
+            "申请": f"{payload['nodes']} 节点 × {payload['tier']['gpu']} 卡",
+            "合计": f"{payload['gpu']} 卡 · {payload['cpu']} 核 · {payload['memory_gib']} GiB",
+            "估算": {True: "条件满足，未预留", False: "存在缺口", None: "数据不足"}[
+                payload["fits"]
+            ],
+            "资源缺口": {x["resource"]: x["shortfall"] for x in payload["checks"]},
+            "组内预估": payload["group"],
+            "其他组合": payload["alternatives"],
+            "参数": payload["flags"],
+        }
+    if "tiers" in payload and "standard_gpu" in payload and "pool" not in payload:
+        return [
+            {
+                "每节点 GPU": t["gpu"],
+                "CPU": t["cpu"],
+                "GiB": t["memory_gib"],
+                "队列可容纳": t["queue_nodes"],
+                "共享池可用": t["pool_nodes"],
+                "综合节点数": t["fits"],
+                "限制": ",".join(t["limits"]),
+            }
+            for t in payload["tiers"]
+        ]
+    if "rate" in payload and "cells" in payload:
+        return {
+            "节点": payload["nodes"],
+            "每节点 GPU": payload["gpu"],
+            "天数": payload["days"],
+            "满足样本": payload["hits"],
+            "有效样本": payload["known"],
+            "全部样本": payload["samples"],
+            "满足率": f"{payload['rate']:.1%}"
+            if payload["rate"] is not None
+            else "尚无数据",
+        }
     if "queues" in payload:
         data = {
             "采样": payload.get("generated_at"),
@@ -226,7 +264,7 @@ def _readable(payload):
         return {k: v for k, v in payload.items() if k != "points"}
     if "pool" in payload and payload["pool"]:
         return {
-            **payload["pool"],
+            **{k: v for k, v in payload["pool"].items() if k != "bins"},
             "采样": payload["generated_at"],
             "已过期": payload["freshness"]["stale"],
         }

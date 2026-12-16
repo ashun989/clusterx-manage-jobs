@@ -67,6 +67,7 @@ class NotificationTests(unittest.TestCase):
         runtime = MonitorRuntime(SimpleNamespace(cluster_name="c", queue="q"), SimpleNamespace(configured=True, policy=policy()))
         runtime.notifications = store
         sample = raw_snapshot()
+        sample["training_tiers"] = policy().training.tiers()
         sample["users"] = [{"user":"a"}]
         sample["workloads"] = [{**sample["workloads"][0], **workload()}]
         runtime.snapshots.publish(sample)
@@ -98,6 +99,13 @@ class NotificationTests(unittest.TestCase):
             headers = {**ORIGIN, "X-CSRF-Token": verified.json()["csrf"]}
             capabilities = client.get(API + "/capabilities").json()["events"]
             assert "air" not in next(c for c in capabilities if c["code"] == "gpu.compute")["configured_kinds"]
+            capacity_path=API+"/capacity"
+            spec={"nodes":2,"gpu":4,"account":"a"}
+            assert client.post(capacity_path,headers=ORIGIN,json=spec).status_code==403
+            assert client.post(capacity_path,headers=headers,json=spec).status_code==200
+            assert client.get(capacity_path).json()["watch"]["gpu"]==4
+            assert other.get(capacity_path).json()["watch"] is None
+            assert client.request("DELETE",capacity_path,headers=headers).json()["watch"] is None
             watch = API + "/account"
             assert client.get(watch).json() == {"watch": None, "members": ["a"]}
             assert client.put(watch, headers=ORIGIN, json={"account": "a", "events": []}).status_code == 403

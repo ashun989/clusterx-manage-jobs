@@ -89,7 +89,7 @@ function initialPanel(): Panel | undefined {
   }
 }
 
-async function request<T>(
+export async function request<T>(
   path: string,
   method = "GET",
   body?: object,
@@ -116,6 +116,7 @@ async function request<T>(
 }
 
 type Controls = {
+  csrf?: string | null;
   enabled: boolean;
   ready: boolean;
   email: string | null;
@@ -436,7 +437,7 @@ export function SubscriptionsProvider({ children }: { children: ReactNode }) {
   const login = !session?.email_masked && panel?.view !== "unsubscribe";
   const title =
     panel?.view === "unsubscribe"
-      ? "退订任务提醒"
+      ? "退订邮件提醒"
       : login
         ? "邮箱登录"
         : panel?.view === "settings"
@@ -449,6 +450,7 @@ export function SubscriptionsProvider({ children }: { children: ReactNode }) {
     <Context.Provider
       value={{
         enabled: Boolean(caps?.enabled),
+        csrf: session?.csrf,
         ready,
         email: session?.email_masked ?? null,
         busy,
@@ -745,6 +747,9 @@ export function SubscriptionsProvider({ children }: { children: ReactNode }) {
                     退出登录
                   </button>
                 </div>
+                <a className="watchlink6" href="/?view=plan">
+                  管理资源到位提醒 ↗
+                </a>
                 {watchInfo && (
                   <details className="watch-rule">
                     <summary>

@@ -164,7 +164,7 @@ class PoolTest(unittest.TestCase):
         data["shared_pool"] = pool
         self.assertEqual(
             evaluate(data, POLICY)["pending_workloads"][0]["wait_check"]["state"],
-            "no_shortfall",
+            "unknown",  # GPU-only inventory cannot confirm CPU or memory fit
         )
         rows[0] = node(0, 8, True)
         rows[1]["queue"] = {"name": "reserved"}

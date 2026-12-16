@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from typing import Literal
+from collections import Counter
+import math
 
 from pydantic import BaseModel
 
 
 class Pool(BaseModel):
+    fragmented_nodes: int = 0
+    fragmented_gpu: int = 0
+    busy_nodes: int = 0
+    excluded_nodes: int = 0
     total_gpu: int
     remaining_gpu: int
     nodes: int
@@ -22,14 +28,24 @@ class Pool(BaseModel):
 
 
 class Comparison(BaseModel):
-    resource: Literal["queue_gpu", "pool_gpu", "cpu", "memory", "whole_nodes"]
+    resource: Literal[
+        "queue_gpu", "pool_gpu", "cpu", "memory", "whole_nodes", "matching_nodes"
+    ]
     needed: float | None
     remaining: float | None
     shortfall: float | None
 
 
 class WaitCheck(BaseModel):
-    state: Literal["queue", "pool", "both", "fragmented", "unknown", "no_shortfall"]
+    state: Literal[
+        "queue",
+        "pool",
+        "both",
+        "fragmented",
+        "host_resources",
+        "unknown",
+        "no_shortfall",
+    ]
     comparisons: list[Comparison]
 
 
@@ -102,6 +118,24 @@ def cluster_inventory(client, qid, properties, pages):
 
     seen = nodes = ready = total = assigned = unused = remaining = whole = 0
     sizes = set()
+    bins = Counter()
+    fragmented = fragments = busy = 0
+
+    def available(rows, kind, unit):
+        values = [
+            r for r in rows if r.get("resource_type") == kind and r.get("unit") == unit
+        ]
+        if len(values) != 1:
+            return None
+        raw = values[0].get("unallocated")
+        if isinstance(raw, bool):
+            return None
+        try:
+            value = float(raw)
+        except (ValueError, TypeError, OverflowError):
+            return None
+        return value if math.isfinite(value) and value >= 0 else None
+
     for node in pages(fetch, "nodes"):
         seen += 1
         if seen > expected or not node.get("machine_type"):
@@ -148,6 +182,19 @@ def cluster_inventory(client, qid, properties, pages):
             ready += 1
             remaining += free
             whole += int(free == size)
+            busy += int(not free)
+            if 0 < free < size:
+                fragmented += 1
+                fragments += free
+            rows = node["summary_data"]
+            bins[
+                (
+                    size,
+                    free,
+                    available(rows, "CPU", "core"),
+                    available(rows, "MEMORY", "GiB"),
+                )
+            ] += 1
     if seen != expected or not nodes:
         return None
     ratio = meta.get("capacity_oversubscription_ratio")
@@ -158,7 +205,11 @@ def cluster_inventory(client, qid, properties, pages):
     ):
         ratio = None
     quota = allocation_quota(properties)
-    return Pool(
+    summary = Pool(
+        fragmented_nodes=fragmented,
+        fragmented_gpu=fragments,
+        busy_nodes=busy,
+        excluded_nodes=nodes - ready,
         nodes=nodes,
         eligible_nodes=ready,
         total_gpu=total,
@@ -171,6 +222,16 @@ def cluster_inventory(client, qid, properties, pages):
         quota_total_gpu=quota["total_gpu"] if quota else None,
         quota_remaining_gpu=quota["remaining_gpu"] if quota else None,
     ).model_dump()
+    # Only aggregate shapes; no host identifier, queue name or stable ordering.
+    summary["bins"] = [
+        dict(size=size, gpu=g, cpu=c, memory_gib=m, count=n)
+        for (size, g, c, m), n in sorted(
+            bins.items(),
+            key=lambda i: tuple(-1 if v is None else v for v in i[0]),
+            reverse=True,
+        )
+    ]
+    return summary
 
 
 def queue_headroom(resources):
@@ -194,7 +255,7 @@ def outstanding(shapes, placements, key):
     return round(delta, 6) if delta >= 0 else None
 
 
-def wait_check(task, capacity, *, complete):
+def wait_check(task, capacity, *, complete, plans=()):
     """Compare one job at a time. This is not a prediction of dispatch order."""
     gpu = task.get("waiting_gpu")
     if not complete or gpu is None or gpu <= 0:
@@ -213,17 +274,29 @@ def wait_check(task, capacity, *, complete):
         ),
     ]
     size = pool.get("gpu_per_node")
-    if size and size == task.get("worker_gpu") and gpu % size == 0:
+    unit = task.get("worker_gpu")
+    plan = next((t for t in plans if t["gpu"] == unit), None)
+    # Count only outstanding workers; do not reuse the original job total.
+    detailed = plan and gpu % unit == 0 and pool.get("bins") is not None
+    if (
+        detailed
+        and task.get("waiting_cpu") == gpu // unit * plan["cpu"]
+        and task.get("waiting_memory_gib") == gpu // unit * plan["memory_gib"]
+    ):
+        checks.append(("matching_nodes", gpu // unit, plan["pool_nodes"]))
+    elif size and size == unit and gpu % size == 0:
         checks.append(("whole_nodes", gpu // size, pool["whole_nodes"]))
     for key, need, left in checks:
         gap = None if need is None or left is None else max(0, round(need - left, 6))
-        if gap and key != "whole_nodes":
+        if gap and key not in ("whole_nodes", "matching_nodes"):
             shortage.add("pool" if key == "pool_gpu" else "queue")
         rows.append(dict(resource=key, needed=need, remaining=left, shortfall=gap))
     if len(shortage) == 2:
         state = "both"
     elif shortage:
         state = next(iter(shortage))
+    elif any(r["resource"] == "matching_nodes" and r["shortfall"] for r in rows):
+        state = "fragmented" if plan["gpu_nodes"] < gpu // unit else "host_resources"
     elif any(r["resource"] == "whole_nodes" and r["shortfall"] for r in rows):
         state = "fragmented"
     elif any(r["shortfall"] is None for r in rows):
