@@ -17,6 +17,13 @@ The overview shows recent GPU assignments. Historical analysis includes 7-day,
 and the selected object's chart series. Subgroup history starts with v4.
 Task links use the UID of the current task. Logs are fetched only on request.
 
+The shared-pool tile shows unallocated GPUs on eligible nodes of the same
+machine type, physical card count and fully GPU-free nodes. Expand it to see
+the separate oversubscribed quota budget and the local queue limits. Only
+the node counters are used for shared GPU and whole-node comparisons. Queueing hints
+on waiting tasks compare the outstanding request against the current snapshot.
+They do not identify other tenants, trigger mail or predict a start time.
+
 Soft targets allow groups to share idle capacity. The dashboard reports an
 advisory if other groups have waited beyond the configured threshold with
 outstanding GPU demand. Only authenticated administrators can save changes

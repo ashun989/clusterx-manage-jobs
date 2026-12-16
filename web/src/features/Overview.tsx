@@ -1,76 +1,82 @@
 import { useState, lazy, Suspense, useMemo, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cpu, Layers3, Hourglass, Activity, ChevronRight } from "lucide-react";
+import { PoolMetric, PoolInfo } from "./Pool";
 import { Attention } from "./Attention";
 import { api } from "../api";
 import { type Dashboard, type Point, type Jump, pct, when } from "../types";
 const Chart = lazy(() => import("./Chart"));
 type Props = { d: Dashboard; jump: Jump };
 export function Metrics({ d, jump }: Props) {
+  const [open, show] = useState(false);
   const c = d.capacity,
     m = d.telemetry;
   const count = d.tasks.filter(
     (t) => t.stage === "WAITING" || t.stage === "PARTIAL",
   ).length;
   return (
-    <div className="metrics">
-      <button onClick={() => jump({ view: "tasks" })}>
-        <span>
-          <Cpu />
-          已分配 GPU
-        </span>
-        <strong>
-          {c.allocated_gpu}
-          <small> / {c.total_gpu} 卡</small>
-        </strong>
-        <small>
-          占队列配额 {pct((c.allocated_gpu / Math.max(1, c.total_gpu)) * 100)}
-        </small>
-        <i
-          style={{
-            width:
-              Math.min(
-                100,
-                (c.allocated_gpu / Math.max(1, c.total_gpu)) * 100,
-              ) + "%",
-          }}
-        />
-      </button>
-      <button onClick={() => jump({ view: "members" })}>
-        <span>
-          <Layers3 />
-          剩余配额
-        </span>
-        <strong>
-          {c.remaining_gpu}
-          <small> 卡</small>
-        </strong>
-        <small>实际可调度量以平台为准</small>
-      </button>
-      <button onClick={() => jump({ view: "tasks", stage: "queue" })}>
-        <span>
-          <Hourglass />
-          等待分配
-        </span>
-        <strong>
-          {d.pending_complete ? c.waiting_gpu : "—"}
-          <small> 卡</small>
-        </strong>
-        <small>
-          {d.pending_complete ? count + " 个任务等待资源" : "资源明细待核实"}
-        </small>
-      </button>
-      <button onClick={() => jump({ view: "history" })}>
-        <span>
-          <Activity />
-          平均算力利用率
-        </span>
-        <strong>{pct(m.gpu_compute_util_avg_pct)}</strong>
-        <small>
-          算力覆盖 {m.compute_reported_gpu_count} / {c.attributed_gpu} 卡
-        </small>
-      </button>
-    </div>
+    <>
+      <div className="metrics">
+        <button onClick={() => jump({ view: "tasks" })}>
+          <span>
+            <Cpu />
+            已分配 GPU
+          </span>
+          <strong>
+            {c.allocated_gpu}
+            <small> / {c.total_gpu} 卡</small>
+          </strong>
+          <small>
+            占队列配额 {pct((c.allocated_gpu / Math.max(1, c.total_gpu)) * 100)}
+          </small>
+          <i
+            style={{
+              width:
+                Math.min(
+                  100,
+                  (c.allocated_gpu / Math.max(1, c.total_gpu)) * 100,
+                ) + "%",
+            }}
+          />
+        </button>
+        <button onClick={() => jump({ view: "members" })}>
+          <span>
+            <Layers3 />
+            本队列剩余配额
+          </span>
+          <strong>
+            {c.remaining_gpu}
+            <small> 卡</small>
+          </strong>
+          <small>分组用量与软配额</small>
+        </button>
+        <PoolMetric c={c} open={open} toggle={() => show((v) => !v)} />
+        <button onClick={() => jump({ view: "tasks", stage: "queue" })}>
+          <span>
+            <Hourglass />
+            等待分配
+          </span>
+          <strong>
+            {d.pending_complete ? c.waiting_gpu : "—"}
+            <small> 卡</small>
+          </strong>
+          <small>
+            {d.pending_complete ? count + " 个任务等待资源" : "资源明细待核实"}
+          </small>
+        </button>
+        <button onClick={() => jump({ view: "history" })}>
+          <span>
+            <Activity />
+            平均算力利用率
+          </span>
+          <strong>{pct(m.gpu_compute_util_avg_pct)}</strong>
+          <small>
+            算力覆盖 {m.compute_reported_gpu_count} / {c.attributed_gpu} 卡
+          </small>
+        </button>
+      </div>
+      <PoolInfo c={c} open={open} />
+    </>
   );
 }
 export function Overview({ d, jump, dark }: Props & { dark: boolean }) {

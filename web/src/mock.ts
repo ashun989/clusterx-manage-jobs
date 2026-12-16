@@ -39,6 +39,34 @@ export function mock(path: string) {
     total_gpu: i < 15 ? 16 : 0,
     requested_gpu: i < 15 ? 16 : 8,
     waiting_gpu: i < 15 ? 0 : 8,
+    wait_check:
+      i < 15
+        ? null
+        : {
+            state: "pool",
+            comparisons: [
+              {
+                resource: "queue_gpu",
+                needed: 8,
+                remaining: 160,
+                shortfall: 0,
+              },
+              { resource: "pool_gpu", needed: 8, remaining: 6, shortfall: 2 },
+              {
+                resource: "whole_nodes",
+                needed: 1,
+                remaining: 0,
+                shortfall: 1,
+              },
+              { resource: "cpu", needed: 112, remaining: 2000, shortfall: 0 },
+              {
+                resource: "memory",
+                needed: 960,
+                remaining: 17000,
+                shortfall: 0,
+              },
+            ],
+          },
     nodes: ["node-1"],
     issues:
       i === 0
@@ -70,6 +98,21 @@ export function mock(path: string) {
         total_gpu: 400,
         allocated_gpu: 240,
         remaining_gpu: 160,
+        remaining_cpu: 2000,
+        remaining_memory_gib: 17000,
+        pool: {
+          total_gpu: 2000,
+          remaining_gpu: 6,
+          nodes: 250,
+          eligible_nodes: 250,
+          allocated_gpu: 1994,
+          unallocated_gpu: 6,
+          whole_nodes: 0,
+          gpu_per_node: 8,
+          oversubscription_ratio: 1.1,
+          quota_total_gpu: 2200,
+          quota_remaining_gpu: 100,
+        },
         waiting_gpu: 40,
         attributed_gpu: 240,
       },

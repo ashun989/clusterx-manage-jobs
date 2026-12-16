@@ -1117,3 +1117,120 @@ footer,
 .trend .caption {
   flex-wrap: wrap;
 }
+
+.metrics {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.metrics .pool-metric span svg:first-child {
+  color: var(--blue);
+}
+.metrics .pool-metric span svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+  width: 14px;
+}
+.metrics .pool-metric[aria-expanded="true"] {
+  border-color: var(--mint);
+}
+.metrics .pool-metric[aria-expanded="true"] span svg:last-child {
+  transform: rotate(180deg);
+}
+.metrics button:nth-child(4) svg {
+  color: var(--gold);
+}
+.pool-info {
+  padding: 15px 20px;
+  font-size: 13px;
+}
+.pool-info p {
+  margin: 5px 0;
+}
+.wait-panel {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.board .wait-panel h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.wait-panel p {
+  margin: 10px 0 3px;
+}
+.board .wait-panel table {
+  width: 100%;
+  table-layout: auto;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.board .wait-panel :is(td, th) {
+  padding: 7px 6px;
+  white-space: nowrap;
+  text-align: right;
+}
+.board .wait-panel :is(td, th):first-child {
+  text-align: left;
+  padding-left: 0;
+}
+.board .wait-shortfall {
+  color: var(--warning);
+  font-weight: 600;
+}
+.board .tasks td small.wait-shortfall {
+  color: var(--warning);
+}
+@media (max-width: 1130px) {
+  .metrics {
+    gap: 10px;
+  }
+  .metrics button {
+    padding: 13px;
+  }
+  .metrics strong {
+    font-size: 24px;
+  }
+  .metrics strong small {
+    font-size: 13px;
+  }
+  .metrics span {
+    gap: 5px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 940px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .metrics button:last-child {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .metrics button:last-child strong {
+    font-size: 20px;
+  }
+  .pool-info {
+    padding: 12px;
+  }
+}
+@media (max-width: 480px) {
+  .metrics button {
+    padding: 11px;
+  }
+  .metrics strong {
+    font-size: 21px;
+  }
+  .metrics .pool-metric span {
+    font-size: 12px;
+  }
+  .metrics button:last-child small {
+    flex-basis: 100%;
+    text-align: left;
+  }
+  .board .wait-panel :is(td, th) {
+    padding: 6px 3px;
+    font-size: 11px;
+  }
+}

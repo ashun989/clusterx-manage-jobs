@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "clusterx-monitor-server"
-version = "4.0.2"
+version = "4.1.0"
 description = "PT elastic queue monitor and usage analytics"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -4,6 +4,7 @@ from collections import defaultdict
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from .capacity import queue_headroom, wait_check
 from .rules import _alert, _telemetry_summary, _workload_limits, _set_finding_facets
 
 
@@ -180,11 +181,15 @@ def evaluate(raw, policy):
             total_gpu=gpu["total"],
             allocated_gpu=gpu["allocated"],
             remaining_gpu=gpu["unallocated"],
+            pool=snap.pop("shared_pool", None),
+            **queue_headroom(snap["resources"]),
             waiting_gpu=sum(w["waiting_gpu"] or 0 for w in waiting),
             explicit_gpu_quota=explicit,
             attributed_gpu=sum(w["total_gpu"] for w in rows),
         ),
     )
+    for row in waiting:
+        row["wait_check"] = wait_check(row, snap["capacity"], complete=complete)
     snap["telemetry_status"] = (
         "unavailable"
         if not snap["telemetry_available"]

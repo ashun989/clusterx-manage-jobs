@@ -13,6 +13,7 @@ import {
   when,
   duration,
 } from "../types";
+import { WaitPanel } from "./Pool";
 import { Stage } from "./Tasks";
 
 function Copy({ value, label }: { value: string; label: string }) {
@@ -207,6 +208,7 @@ export function Drawer({
             </div>
             {tab === "概览" && (
               <>
+                <WaitPanel check={t.wait_check} />
                 <dl>
                   {Object.entries({
                     "分配 / 申请":

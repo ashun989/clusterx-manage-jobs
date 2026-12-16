@@ -44,6 +44,11 @@ class DashboardTests(unittest.TestCase):
         response = self.api.get("/api/v1/dashboard")
         data = response.json()
         self.assertEqual(len(data["tasks"]), 2)
+        self.assertIsNone(data["capacity"]["pool"])
+        waiting = next(t for t in data["tasks"] if t["stage"] == "WAITING")
+        self.assertEqual(waiting["wait_check"]["state"], "unknown")
+        pinned = self.api.get("/api/v1/task/second?snapshot_id=0").json()
+        self.assertEqual(pinned["wait_check"], waiting["wait_check"])
         self.assertNotIn("gpus", data["tasks"][0])
         self.assertNotIn("placements", data["tasks"][0])
         self.assertEqual(

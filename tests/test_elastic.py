@@ -164,7 +164,9 @@ class ElasticTests(unittest.TestCase):
             result = evaluate(data, POLICY)
             row = result["workloads"][0]
             self.assertEqual(row["placements"], [])
-            self.assertEqual({a["code"].split(".")[-1] for a in result["alerts"]}, violations)
+            self.assertEqual(
+                {a["code"].split(".")[-1] for a in result["alerts"]}, violations
+            )
             for alert in result["alerts"]:
                 self.assertIn("上限", alert["message"])
                 self.assertTrue(alert["observed"] and alert["limit"])
@@ -254,6 +256,20 @@ class ElasticTests(unittest.TestCase):
         c.client._make_management_request.return_value = dict(
             properties=dict(
                 type="ELASTIC",
+                machine_type_allocation=[
+                    dict(
+                        cluster_capacity=dict(
+                            resource_capacities=[
+                                dict(
+                                    resource_type="DEVICE",
+                                    unit="card",
+                                    total="1024",
+                                    unallocated="80",
+                                )
+                            ]
+                        )
+                    )
+                ],
                 quota=[
                     dict(
                         resource_type="DEVICE",
@@ -307,6 +323,9 @@ class ElasticTests(unittest.TestCase):
             s = evaluate(collector.collect(), POLICY)
         c.client.list_queue_nodes.assert_not_called()
         self.assertEqual(s["capacity"]["attributed_gpu"], 17)
+        # A queue allocation budget is not an inventory of physical cards.
+        self.assertIsNone(s["capacity"]["pool"])
+        c.client._make_management_request.assert_called_once_with("GET", "/queues/q")
         self.assertEqual(len(s["workloads"]), 2)
         self.assertEqual(s["workloads"][1]["telemetry"]["gpu_compute_util_avg_pct"], 32)
         self.assertEqual(s["workloads"][1]["total_memory_gib"], 120)

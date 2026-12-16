@@ -9,6 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Request, Response, HTTPException, Query
 from pydantic import BaseModel
 from .usage import Report, Scope, report
+from .capacity import Pool, WaitCheck
 
 
 class Meter(BaseModel):
@@ -47,6 +48,9 @@ class Capacity(BaseModel):
     remaining_gpu: int
     waiting_gpu: int
     attributed_gpu: int
+    pool: Pool | None = None
+    remaining_cpu: float | None = None
+    remaining_memory_gib: float | None = None
 
 
 class Alert(BaseModel):
@@ -76,6 +80,7 @@ class Task(BaseModel):
     nodes: list[str]
     issues: list[str]
     resource_violation: bool
+    wait_check: WaitCheck | None = None
 
 
 class Placement(BaseModel):

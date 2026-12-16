@@ -18,6 +18,7 @@ import {
   pct,
   fmt,
 } from "../types";
+import { WaitBadge } from "./Pool";
 import { Options } from "./Members";
 export function Stage({ stage }: { stage: Task["stage"] }) {
   return <span className={"phase " + stage}>{stages[stage]}</span>;
@@ -71,7 +72,12 @@ const cols: ColumnDef<Task>[] = [
   {
     header: "状态",
     accessorKey: "stage",
-    cell: ({ row }) => <Stage stage={row.original.stage} />,
+    cell: ({ row }) => (
+      <>
+        <Stage stage={row.original.stage} />
+        <WaitBadge check={row.original.wait_check} />
+      </>
+    ),
   },
   {
     header: "分配 / 申请",

@@ -15,6 +15,8 @@ import { mock } from "./mock";
 import { type Dashboard, type Report } from "./types";
 import { useState } from "react";
 import { version } from "../package.json";
+import { Metrics } from "./features/Overview";
+import { WaitPanel } from "./features/Pool";
 import { Attention } from "./features/Attention";
 import { ReleaseNotes, DeveloperContact } from "./features/BoardInfo";
 const d = mock("/dashboard") as Dashboard;
@@ -244,4 +246,68 @@ it("groups alerts, handles page changes and navigates to the right subject", () 
   expect(screen.queryByRole("listitem")).toBeNull();
   rerender(<Attention d={{ ...d, alerts: [] }} jump={jump} />);
   expect(screen.queryByText(/需要关注/)).toBeNull();
+});
+
+it("keeps shared GPU availability separate from queue quota and distinguishes missing from zero", () => {
+  const { rerender } = render(<Metrics d={d} jump={() => {}} />);
+  const toggle = screen.getByRole("button", { name: /共享池未分配/ });
+  expect(toggle).toHaveTextContent("6 / 2,000 卡");
+  fireEvent.click(toggle);
+  expect(screen.getByText(/平台可分给队列/)).toHaveTextContent(
+    "2,200 卡（按 1.1 倍超配），还可划拨 100 卡",
+  );
+  expect(screen.getByText(/汇总数据无法判断/)).toBeVisible();
+  rerender(
+    <Metrics
+      d={{ ...d, capacity: { ...d.capacity, pool: null } }}
+      jump={() => {}}
+    />,
+  );
+  expect(toggle).toHaveTextContent("暂不可用");
+  rerender(
+    <Metrics
+      d={{
+        ...d,
+        capacity: {
+          ...d.capacity,
+          pool: {
+            ...d.capacity.pool!,
+            remaining_gpu: 0,
+            unallocated_gpu: 0,
+            allocated_gpu: 2000,
+          },
+        },
+      }}
+      jump={() => {}}
+    />,
+  );
+  expect(toggle).toHaveTextContent("0 / 2,000 卡");
+});
+it("distinguishes a pool shortfall from a policy finding in the list and drawer", () => {
+  const task = d.tasks.at(-1)!;
+  expect(matches(task, { stage: "issues" })).toBe(false);
+  const { rerender } = render(<Wrapper />);
+  expect(screen.getAllByText("共享池不足")).toHaveLength(5);
+  rerender(<WaitPanel check={task.wait_check} />);
+  expect(screen.getByRole("row", { name: /共享池 GPU/ })).toHaveTextContent(
+    "共享池 GPU（卡）862",
+  );
+  expect(screen.getByText(/不能据此认定外组超额/)).toBeVisible();
+  rerender(
+    <WaitPanel
+      check={{
+        state: "fragmented",
+        comparisons: [
+          { resource: "whole_nodes", needed: 2, remaining: 1, shortfall: 1 },
+        ],
+      }}
+    />,
+  );
+  expect(screen.getByText(/全卡空闲的节点数少于/)).toBeVisible();
+  expect(screen.getByRole("row", { name: /全卡空闲/ })).toHaveTextContent(
+    "全卡空闲（台）211",
+  );
+  rerender(<WaitPanel check={{ state: "unknown", comparisons: [] }} />);
+  expect(screen.getByText(/暂不推断排队原因/)).toBeVisible();
+  expect(screen.queryByRole("table")).toBeNull();
 });

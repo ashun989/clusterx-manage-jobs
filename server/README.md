@@ -13,8 +13,31 @@ and workload UID telemetry. AID container addresses do not identify hosts.
 A single unambiguous telemetry match is required to display an AID placement.
 
 Read `capacity.total_gpu`, `allocated_gpu`, and `remaining_gpu` as quota
-counters. Physical free cards and fragmentation cannot be inferred. Worker
-assignments count even before a training job leaves PENDING. Each task appears
+counters. The optional `capacity.pool` comes from the cluster linked by the
+configured queue. The collector checks the cluster identity, reads the node
+count and paginates the cluster node summaries once per poll. It matches the
+queue's single machine type and discards all node identifiers. It never
+requests sibling queues or external jobs. A missing, incomplete or inconsistent
+inventory yields null without interrupting queue data. The optional read has
+an eight-second budget across all pages.
+
+`total_gpu` counts physical cards on matching nodes. `remaining_gpu` sums
+unallocated devices on ready, running, unbound nodes without disabled scheduling
+or reported GPU faults. `whole_nodes` counts those with all GPUs unallocated.
+Neither measure guarantees placement. The queue metadata's
+`cluster_capacity.resource_capacities` describes the oversubscribed budget for
+assigning quotas to queues. It is reported separately as `quota_total_gpu`
+and `quota_remaining_gpu` and is never used to diagnose waiting tasks.
+For WAITING and PARTIAL tasks, `wait_check` compares the remaining request
+with the local GPU, CPU and memory counters and the shared pool GPU counter.
+It excludes assigned workers and suppresses comparisons when attribution is
+incomplete. Each comparison is independent. Totals cannot establish the cause
+of scheduling delay, physical placement, dispatch order or another team's quota
+compliance. Checks are advisory and do not generate policy alerts or email.
+Single-role training jobs requesting every GPU on a node also get a
+whole-node comparison. It is a necessary GPU condition, not a placement plan.
+
+Worker assignments count even before a training job leaves PENDING. Each task appears
 once. Sum `total_gpu` across both workload lists to reconcile its allocation.
 
 | Stage | Snapshot list | GPU accounting |

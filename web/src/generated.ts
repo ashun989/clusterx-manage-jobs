@@ -84,6 +84,11 @@ export interface components {
             waiting_gpu: number;
             /** Attributed Gpu */
             attributed_gpu: number;
+            pool?: components["schemas"]["Pool"] | null;
+            /** Remaining Cpu */
+            remaining_cpu?: number | null;
+            /** Remaining Memory Gib */
+            remaining_memory_gib?: number | null;
         };
         /** Card */
         Card: {
@@ -99,6 +104,20 @@ export interface components {
             gpu_memory_util_pct?: number | null;
             /** Gpu Power W */
             gpu_power_w?: number | null;
+        };
+        /** Comparison */
+        Comparison: {
+            /**
+             * Resource
+             * @enum {string}
+             */
+            resource: "queue_gpu" | "pool_gpu" | "cpu" | "memory" | "whole_nodes";
+            /** Needed */
+            needed: number | null;
+            /** Remaining */
+            remaining: number | null;
+            /** Shortfall */
+            shortfall: number | null;
         };
         /** Dashboard */
         Dashboard: {
@@ -169,6 +188,7 @@ export interface components {
             issues: string[];
             /** Resource Violation */
             resource_violation: boolean;
+            wait_check?: components["schemas"]["WaitCheck"] | null;
             /** Placements */
             placements: components["schemas"]["Placement"][];
             /** Gpus */
@@ -290,6 +310,31 @@ export interface components {
             /** Power */
             power: number | null;
         };
+        /** Pool */
+        Pool: {
+            /** Total Gpu */
+            total_gpu: number;
+            /** Remaining Gpu */
+            remaining_gpu: number;
+            /** Nodes */
+            nodes: number;
+            /** Eligible Nodes */
+            eligible_nodes: number;
+            /** Allocated Gpu */
+            allocated_gpu: number;
+            /** Unallocated Gpu */
+            unallocated_gpu: number;
+            /** Whole Nodes */
+            whole_nodes: number;
+            /** Gpu Per Node */
+            gpu_per_node: number | null;
+            /** Oversubscription Ratio */
+            oversubscription_ratio: number | null;
+            /** Quota Total Gpu */
+            quota_total_gpu: number | null;
+            /** Quota Remaining Gpu */
+            quota_remaining_gpu: number | null;
+        };
         /** Report */
         Report: {
             /** Points */
@@ -367,6 +412,7 @@ export interface components {
             issues: string[];
             /** Resource Violation */
             resource_violation: boolean;
+            wait_check?: components["schemas"]["WaitCheck"] | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -380,6 +426,16 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** WaitCheck */
+        WaitCheck: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queue" | "pool" | "both" | "fragmented" | "unknown" | "no_shortfall";
+            /** Comparisons */
+            comparisons: components["schemas"]["Comparison"][];
         };
     };
     responses: never;

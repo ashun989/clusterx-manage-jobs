@@ -9,7 +9,8 @@ import time
 from uuid import uuid4
 
 from . import clusterx as sdk
-from .gateway import ClusterxGateway
+from .gateway import ClusterxGateway, GatewayTimeouts
+from .capacity import cluster_inventory, outstanding
 
 
 def pages(fetch, field):
@@ -164,6 +165,16 @@ def normalize(cluster, raw, kind, state, now, workers=()):
         requested_gpu=requested,
         total_gpu=allocated,
         waiting_gpu=gap if waiting else 0,
+        worker_gpu=(
+            shapes[0][1]["gpu"]
+            if waiting
+            and kind == "trainingJob"
+            and len(shapes) == 1
+            and all(p["gpu"] == shapes[0][1]["gpu"] for p in places)
+            else None
+        ),
+        waiting_cpu=outstanding(shapes, places, "cpu") if waiting else None,
+        waiting_memory_gib=outstanding(shapes, places, "memory_gib") if waiting else None,
         total_cpu=shapes[0][1]["cpu"]
         if kind == "aid" and state == "RUNNING"
         else sdk._resource_total(places, "cpu"),
@@ -208,6 +219,9 @@ class ElasticCollector:
     def __init__(self, cluster, queue, cluster_name):
         self.cluster, self.queue, self.cluster_name = cluster, queue, cluster_name
         self.gateway = ClusterxGateway(cluster)
+        self.pool_gateway = ClusterxGateway(
+            cluster, timeouts=GatewayTimeouts(connect=2, read=6, retries=0)
+        )
         self.history = {}
         self.history_time = None
         self.window = None
@@ -388,6 +402,16 @@ class ElasticCollector:
                 fetched_at=self.history_time.isoformat() if self.history_time else None,
                 collection_status="available" if values else "unavailable",
             )
+        # Optional read is bounded across all pages. Failure must never block
+        # the core queue, and a previous pool sample must not leak into this one.
+        pool = None
+        if time.monotonic() - started < deadline_seconds - 9:
+            try:
+                pool = self.pool_gateway._call(
+                    "pool", lambda: cluster_inventory(client, qid, props, pages)
+                )
+            except Exception:
+                pool = None
         self.last_stages=current
         return dict(
             schema_version=3,
@@ -399,6 +423,7 @@ class ElasticCollector:
             nodes=[],
             warnings=warnings,
             resources=resources,
+            shared_pool=pool,
             pending_complete=complete,
             workloads=rows,
             pending_workloads=[],
