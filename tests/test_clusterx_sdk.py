@@ -73,6 +73,26 @@ class ClusterxSdkTests(unittest.TestCase):
             resolved = self.cluster._apply_volume_access_modes(mounts, params.mount_access_mode)
             self.assertEqual(resolved[0]['access_mode'], RO)
 
+    def test_gpu_tiers_reach_native_parser_per_node(self):
+        from pathlib import Path
+        import sys
+        from cyclopts import App
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "client/src"))
+        self.addCleanup(sys.path.pop, 0)
+        from clusterx_monitor_cli import clusterx_exec as wrapper
+        policy = wrapper._load_training_policy(wrapper.DEFAULT_RESOURCE_POLICY)
+        app = App()
+        app.command(name="run", obj=self.cluster.run_cli)
+        for gpu in (1, 2, 4, 8):
+            args, tail = wrapper._run_options([
+                "run", "--no-env", "-N", "3", f"--gpus-per-task={gpu}", "bash", "/runner.sh",
+            ])
+            planned, _, _ = wrapper._plan_training(args, policy)
+            _, bound, _ = app.parse_args(planned + tail, exit_on_error=False, print_error=False)
+            params = bound.arguments["run_params"]
+            self.assertEqual((params.num_nodes, params.gpus_per_task, params.cpus_per_task,
+                              params.memory_per_task), (3, gpu, 14 * gpu, 120 * gpu))
+
     def test_monitor_node_and_training_pagination_use_actual_sdk(self):
         from clusterx.launcher.ssp.api import SSPAPIClient
         from clusterx_monitor.clusterx import _list_training_jobs_page

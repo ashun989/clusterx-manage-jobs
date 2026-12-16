@@ -97,24 +97,12 @@ when it has a policy object and either `valid` or `using_last_known_good` is
 true. Query failure or an invalid response uses the local fallback and is
 reported on stderr.
 
-For a GPU task, the inclusive per-task CPU limit is:
-
-```text
-cpus_per_task <= gpus_per_task * cpu_per_gpu
-```
-
-For a 0-GPU task it is:
-
-```text
-cpus_per_task <= zero_gpu_max_cpu_per_node
-```
-
-Memory limits use `memory_gib_per_gpu` for GPU tasks and
-`zero_gpu_max_memory_gib_per_node` for 0-GPU tasks. Unitless
-`--memory-per-task` values are interpreted as GiB by the wrapper; explicit
-memory suffixes are normalized to GiB for comparison. Node count never
-multiplies per-task limits. The wrapper option `--resource-policy` overrides
-Monitor policy, followed by `CLUSTERX_RESOURCE_POLICY` and the bundled policy.
+GPU jobs must match a [training tier](resource-policy.md) per node. Supply
+the GPU count and omit CPU and memory for automatic completion. The wrapper
+normalizes equivalent quantities such as `120GiB` to integer GiB before
+calling Clusterx. Unitless memory uses GiB. Decimal GB and binary GiB differ.
+Zero-GPU jobs follow `zero_gpu_max_cpu_per_node` and
+`zero_gpu_max_memory_gib_per_node`.
 
 ### A3 logical supernodes
 

@@ -344,10 +344,41 @@ def _workload_limits(
             )
     elif kind == "trainingJob":
         cfg = policy.training
-        for placement in placements:
+        requests = workload.get("training_requests")
+        for placement in requests or placements:
+            if placement.get("gpu") is None:
+                unknown_resources = True
+                continue
             gpus = float(placement.get("gpu") or 0)
             cpu = placement.get("cpu")
             memory = placement.get("memory_gib")
+            machines = placement.get("machine_types")
+            if requests and gpus > 0 and (not machines or cfg.machine_type in machines):
+                allowed = cfg.gpu_counts_per_node
+                expected_cpu = gpus * cfg.cpu_per_gpu
+                expected_memory = gpus * cfg.memory_gib_per_gpu
+                if (
+                    gpus not in allowed
+                    or (cpu is not None and cpu != expected_cpu)
+                    or (memory is not None and memory != expected_memory)
+                ):
+                    hint = (
+                        f"每节点 {gpus:g} 卡须申请 {expected_cpu:g} 核、{expected_memory:g} GiB"
+                        if gpus in allowed
+                        else "每节点可选卡数为 " + "、".join(map(str, allowed))
+                    )
+                    findings.append(
+                        _finding(
+                            "resource.training.tier",
+                            "resource-shape",
+                            "violation",
+                            f"训练规格不匹配，{hint}",
+                            tags=("training", "gpu-tier"),
+                            observed=dict(gpu=gpus, cpu=cpu, memory_gib=memory),
+                            limit={"tiers": cfg.tiers()},
+                        )
+                    )
+                    continue
             max_cpu = (
                 cfg.zero_gpu_max_cpu_per_node if gpus == 0 else gpus * cfg.cpu_per_gpu
             )

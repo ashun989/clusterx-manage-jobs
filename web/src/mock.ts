@@ -138,6 +138,9 @@ export function mock(path: string) {
         },
       },
       snapshot_id: "demo",
+      training_tiers: [1, 2, 4, 8].map((gpu) => ({
+        machine_type: "example.gpu", gpu, cpu: gpu * 14, memory_gib: gpu * 120,
+      })),
       generated_at: new Date().toISOString(),
       interval_s: 60,
       capacity: {

@@ -112,8 +112,8 @@ const guidedSections: Array<{ title: string; fields: GuidedField[] }> = [
     {path:"inference.power_threshold_pct",label:"功耗低活跃阈值",unit:"%",min:0,max:100,step:0.1,nullable:true},
   ] },
   { title: "训练限制", fields: [
-    { path: "training.cpu_per_gpu", label: "训练每 GPU CPU 上限", unit: "CPU", min: 0.1, max: 1024, step: 0.1 },
-    { path: "training.memory_gib_per_gpu", label: "训练每 GPU 内存上限", unit: "GiB", min: 0.1, max: 16384, step: 0.1 },
+    { path: "training.cpu_per_gpu", label: "训练每卡固定 CPU", unit: "CPU", min: 1, max: 1024, step: 1 },
+    { path: "training.memory_gib_per_gpu", label: "训练每卡固定内存", unit: "GiB", min: 1, max: 16384, step: 1 },
     { path: "training.zero_gpu_max_cpu_per_node", label: "0 GPU 训练 CPU 上限", unit: "CPU/节点", min: 0.1, max: 4096, step: 0.1 },
     { path: "training.zero_gpu_max_memory_gib_per_node", label: "0 GPU 训练内存上限", unit: "GiB/节点", min: 0.1, max: 65536, step: 0.1 },
   ] },

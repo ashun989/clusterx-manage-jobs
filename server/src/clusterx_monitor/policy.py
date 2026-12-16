@@ -39,6 +39,7 @@ RULE_CATALOG = [
     {"code": "resource.development.memory_unknown", "category": "resource-shape", "applies_to": "aid", "title": "Development memory unavailable", "description": "Missing memory attribution is unknown and never treated as zero."},
     {"code": "resource.development.placement_unknown", "category": "resource-shape", "applies_to": "aid", "title": "Development placement unavailable", "description": "Missing placement attribution is unknown and never treated as zero."},
     {"code": "runtime.development.one_gpu_limit", "category": "runtime", "applies_to": "aid", "title": "One-GPU development runtime limit", "description": "Only one-GPU development instances have a runtime limit; equality is compliant."},
+    {"code": "resource.training.tier", "category": "resource-shape", "applies_to": "trainingJob", "title": "GPU training tier", "description": "Match the machine's exact GPU, CPU and GiB request per task."},
     {"code": "resource.training.cpu_ratio", "category": "resource-shape", "applies_to": "trainingJob", "title": "Training CPU-to-GPU ratio", "description": "Each task/node may request at most GPU count times cpu_per_gpu; zero-GPU tasks use a separate limit."},
     {"code": "resource.training.memory_ratio", "category": "resource-shape", "applies_to": "trainingJob", "title": "Training memory-to-GPU ratio", "description": "Each task/node may request at most GPU count times memory_gib_per_gpu; zero-GPU tasks use a separate limit."},
     {"code": "resource.training.cpu_unknown", "category": "resource-shape", "applies_to": "trainingJob", "title": "Training CPU unavailable", "description": "Missing CPU attribution is unknown and never treated as zero."},
@@ -237,6 +238,7 @@ class PolicyManager:
                 "error": self.error,
                 "audit_error": self.audit_error,
                 "policy": policy,
+                "training_tiers": self._policy.training.tiers() if self._policy else [],
                 "status_definitions": STATUS_DEFINITIONS,
                 "rule_catalog": RULE_CATALOG,
                 "evaluation_behavior": {

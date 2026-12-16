@@ -16,6 +16,13 @@
     "max_instances_per_user": 2
   },
   "training": {
+    "machine_type": "n2ls.ie.i60b",
+    "gpu_counts_per_node": [
+      1,
+      2,
+      4,
+      8
+    ],
     "cpu_per_gpu": 14,
     "memory_gib_per_gpu": 120,
     "zero_gpu_max_cpu_per_node": 14,

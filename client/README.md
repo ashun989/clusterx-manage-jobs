@@ -90,6 +90,20 @@ explicit `--resource-policy` always wins; otherwise the local environment
 policy and then the bundled policy are used when Monitor is unavailable. The
 wrapper hard-checks both CPU and memory per task before invoking Clusterx.
 
+For P training on `n2ls.ie.i60b`, choose 1, 2, 4 or 8 GPUs per node.
+`clusterx-preflight --json` lists the effective tiers in
+`checks.training_policy.tiers`. Client 5.1 fills missing CPU and memory
+at 14 cores and 120 GiB per GPU and rejects explicit mismatches.
+Use integer GiB or an equivalent value such as `120GiB`.
+Zero-GPU training retains its separate upper limits.
+
+```bash
+clusterx-exec --preview -- run -N 2 --gpus-per-task 4 bash /shared/train.sh
+```
+
+The preview reports the per-node tier, auto-filled flags and total request
+of 8 GPUs, 112 cores and 960 GiB. Remove `--preview` for an authorized run.
+
 Use explicit placement filters only when the platform provides suitable hostnames.
 
 ## Build and test

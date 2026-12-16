@@ -338,12 +338,12 @@ class ConfigResolverTests(unittest.TestCase):
             ["--gpus-per-task=8", "--cpus-per-task=112"],
             ["-N", "4", "--gpus-per-task", "8", "--cpus-per-task", "112"],
             ["--gpus-per-task", "1", "--memory-per-task", "120"],
-            ["--gpus-per-task", "1", "--memory-per-task", "120GB"],
             ["--gpus-per-task", "1", "--memory-per-task", "120GiB"],
             ["--gpus-per-task", "1", "--memory-per-task", "128849018880B"],
             ["--gpus-per-task", "2", "--memory-per-task", "240"],
         )
         rejected = (
+            ["--gpus-per-task", "1", "--memory-per-task", "120GB"],
             ["--gpus-per-task", "0", "--cpus-per-task", "15"],
             ["--gpus-per-task", "1", "--cpus-per-task", "15"],
             ["--gpus-per-task=8", "--cpus-per-task=113"],
@@ -438,7 +438,7 @@ class ConfigResolverTests(unittest.TestCase):
                     },
                 )
             self.assertEqual(source, "Monitor")
-            self.assertEqual(limits, (12, 120, 8, 240))
+            self.assertEqual(limits[:4], (12, 120, 8, 240))
             get.assert_called_once_with(
                 "https://monitor.test/api/v1/policy", timeout=(3, 5),
                 proxies={"http": "", "https": ""},
@@ -464,7 +464,7 @@ class ConfigResolverTests(unittest.TestCase):
                     None, environment={"CLUSTERX_MONITOR_URL": "https://monitor.test"},
                 )
             self.assertEqual(source, "Monitor")
-            self.assertEqual(remote, (12, 120, 8, 240))
+            self.assertEqual(remote[:4], (12, 120, 8, 240))
 
             with mock.patch.object(clusterx_exec.requests, "get") as get:
                 local, source = clusterx_exec._resolve_training_policy(
@@ -472,7 +472,7 @@ class ConfigResolverTests(unittest.TestCase):
                     environment={"CLUSTERX_MONITOR_URL": "https://monitor.test"},
                 )
             self.assertEqual(source, "explicit --resource-policy")
-            self.assertEqual(local, (5, 50, 6, 60))
+            self.assertEqual(local[:4], (5, 50, 6, 60))
             get.assert_not_called()
 
     def test_failed_monitor_policy_uses_environment_then_bundled_fallback(self):
@@ -487,13 +487,13 @@ class ConfigResolverTests(unittest.TestCase):
             with mock.patch.object(clusterx_exec.requests, "get", side_effect=clusterx_exec.requests.ConnectionError):
                 limits, source = clusterx_exec._resolve_training_policy(None, environment=env)
             self.assertEqual(source, "CLUSTERX_RESOURCE_POLICY")
-            self.assertEqual(limits, (3, 30, 4, 40))
+            self.assertEqual(limits[:4], (3, 30, 4, 40))
             with mock.patch.object(clusterx_exec.requests, "get", side_effect=clusterx_exec.requests.ConnectionError):
                 limits, source = clusterx_exec._resolve_training_policy(
                     None, environment={"CLUSTERX_MONITOR_URL": "https://monitor.test"},
                 )
             self.assertEqual(source, "bundled default")
-            self.assertEqual(limits, (14, 120, 14, 240))
+            self.assertEqual(limits[:4], (14, 120, 14, 240))
 
     def test_cluster_user_precedence_uses_environment_without_falling_back_to_user(self):
         with tempfile.TemporaryDirectory() as directory:

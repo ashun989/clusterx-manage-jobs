@@ -311,3 +311,21 @@ it("distinguishes a pool shortfall from a policy finding in the list and drawer"
   expect(screen.getByText(/暂不推断排队原因/)).toBeVisible();
   expect(screen.queryByRole("table")).toBeNull();
 });
+
+it("shows per-node tiers from the policy and multiplies only the totals", () => {
+  render(<Metrics d={d} jump={() => {}} />);
+  const toggle = screen.getByRole("button", { name: "训练规格" });
+  fireEvent.click(toggle);
+  const spec = within(screen.getByRole("region", { name: "GPU 训练规格" }));
+  expect(spec.getByText("example.gpu")).toBeVisible();
+  fireEvent.click(spec.getByRole("button", { name: /4 卡.*56 核.*480 GiB/ }));
+  const nodes = spec.getByLabelText("节点数");
+  fireEvent.change(nodes, { target: { value: "3" } });
+  expect(spec.getByText("共 12 卡 · 168 核 · 1440 GiB")).toBeVisible();
+  expect(spec.getByText("--num-nodes 3 --gpus-per-task 4")).toBeVisible();
+  fireEvent.change(nodes, { target: { value: "0" } });
+  expect(nodes).toHaveAttribute("aria-invalid", "true");
+  expect(spec.queryByText(/--num-nodes/)).toBeNull();
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+});

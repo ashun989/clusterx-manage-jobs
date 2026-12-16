@@ -48,6 +48,19 @@ Server、Web、Client 和 Skill 各自维护自己的 `VERSION` 文件；组件 
 队列额度、共享提醒和 CLI 使用方法请以 [Server](server/README.md)、[Client](client/README.md)、
 [Web](web/README.md) 及 [Skill](skills/clusterx-manage-jobs/SKILL.md) 文档为准。
 
+## GPU 训练规格
+
+P 弹性队列的 `n2ls.ie.i60b` 机型支持每节点 1、2、4 或 8 卡，每卡固定 14 核、120 GiB。
+在看板「训练规格」中可按节点数计算总量。`clusterx-preflight --json` 输出当前档位。
+`clusterx-exec` 会补齐省略的 CPU 和内存，并在调用 Clusterx 前拒绝不匹配的申请。
+
+```bash
+clusterx-exec --preview -- run -N 2 --gpus-per-task 4 bash /shared/train.sh
+```
+
+上例每节点 4 卡、56 核、480 GiB，两节点合计 8 卡、112 核、960 GiB。
+纯 CPU 训练、开发机和推理任务沿用各自规则。
+
 ## PT 双队列看板
 
 Monitor 5 将 P 弹性队列和 CPU 闲时队列分开计量。总览中的开发机台数按闲时队列剩余 CPU 和内存、0 GPU 单机上限估算，实际调度由平台决定。

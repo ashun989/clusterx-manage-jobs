@@ -186,7 +186,9 @@ class ClientTest(TestCase):
                 mock.patch.object(
                     wrapper,
                     "_load_monitor_training_policy",
-                    return_value=(14, 120, 14, 240),
+                    return_value=wrapper._load_training_policy(
+                        wrapper.DEFAULT_RESOURCE_POLICY
+                    ),
                 ),
                 mock.patch.object(wrapper.subprocess, "run") as execute,
                 mock.patch.object(sys, "argv", args),
@@ -216,3 +218,117 @@ class ClientTest(TestCase):
         b["queues"]["elastic"]["complete"] = False
         self.assertNotIn("shortfalls", pt.estimate(b, "a", 1, 8, 80, 320))
         self.assertEqual(pt.diagnosis(b, b["tasks"][0])["state"], "unknown")
+
+
+class TrainingTiers(TestCase):
+    def setUp(self):
+        self.policy = wrapper._load_training_policy(wrapper.DEFAULT_RESOURCE_POLICY)
+
+    def test_tiers_and_argv(self):
+        for gpu, cpu, mem in [(1, 14, 120), (2, 28, 240), (4, 56, 480), (8, 112, 960)]:
+            base = ["-N", "3", "-e", "X=y", "--no-env", "--mount", "a", "--mount", "b"]
+            runner = ["bash", "train.sh", "--gpus-per-task", "3", "--num-nodes", "9"]
+            opts, tail = wrapper._run_options(
+                ["run", *base, f"--gpus-per-task={gpu}", *runner]
+            )
+            result, tier, filled = wrapper._plan_training(opts, self.policy)
+            self.assertEqual(tail, runner)
+            self.assertEqual(result[7:], base)
+            self.assertEqual(
+                tier,
+                dict(machine_type="n2ls.ie.i60b", gpu=gpu, cpu=cpu, memory_gib=mem),
+            )
+            self.assertEqual(filled, ["--cpus-per-task", "--memory-per-task"])
+            self.assertEqual(
+                wrapper._summary(result, None, None, {}),
+                dict(nodes=3, gpu=3 * gpu, cpu=3 * cpu, memory_gib=3 * mem),
+            )
+
+    def test_actual_binary_receives_preview_values(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cfg = Path(temp) / "test.yaml"
+            cfg.write_text("default: ssp\nssp: {}\n")
+            cfg.chmod(0o600)
+            tail = ["--", "bash", "/runner.sh", "--cpus-per-task", "9"]
+            args = [
+                "exec",
+                "--config",
+                str(cfg),
+                "--",
+                "run",
+                "--gpus-per-task=2",
+                "--memory-per-task=240GiB",
+                *tail,
+            ]
+            with (
+                mock.patch.dict(
+                    os.environ,
+                    {"CLUSTERX_MONITOR_URL": "", "CLUSTERX_RESOURCE_POLICY": ""},
+                ),
+                mock.patch.object(
+                    wrapper.shutil, "which", return_value="/bin/clusterx"
+                ),
+                mock.patch.object(
+                    wrapper.subprocess,
+                    "run",
+                    return_value=mock.Mock(returncode=0, stdout="", stderr=""),
+                ) as call,
+                mock.patch.object(sys, "argv", args),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(wrapper.main(), 0)
+                self.assertEqual(
+                    call.call_args.args[0],
+                    [
+                        "/bin/clusterx",
+                        "run",
+                        "--gpus-per-task",
+                        "2",
+                        "--cpus-per-task",
+                        "28",
+                        "--memory-per-task",
+                        "240",
+                        *tail,
+                    ],
+                )
+                call.reset_mock()
+                for option in (
+                    "--cpus-per-task=8",
+                    "--gpus-per-task=2",
+                    "--machine-type=other",
+                ):
+                    args.insert(5, option)
+                    self.assertEqual(wrapper.main(), 2)
+                    args.pop(5)
+                call.assert_not_called()
+
+    def test_explicit_mismatch_and_cpu_only(self):
+        for opt in (
+            "--cpus-per-task=8",
+            "--memory-per-task=64",
+            "--memory-per-task=120GB",
+        ):
+            with self.assertRaisesRegex(ValueError, "14 CPU / 120 GiB"):
+                wrapper._plan_training(["run", "--gpus-per-task=1", opt], self.policy)
+        for gpu in ("3", "16", "0.5", "-1"):
+            with self.assertRaises(ValueError):
+                wrapper._plan_training(["run", "--gpus-per-task", gpu], self.policy)
+        with self.assertRaises(ValueError):
+            wrapper._plan_training(["run", "--gpus-per-task=1"], self.policy, "other")
+        zero = ["run", "--cpus-per-task=8", "--memory-per-task=64"]
+        self.assertEqual(wrapper._plan_training(zero, self.policy), (zero, None, []))
+
+    def test_policy_controls_supported_counts_and_ratio(self):
+        data = json.loads(wrapper.DEFAULT_RESOURCE_POLICY.read_text())
+        data["training"].update(
+            cpu_per_gpu=12, memory_gib_per_gpu=100, gpu_counts_per_node=[2, 4]
+        )
+        p = wrapper._training_limits(data)
+        _, tier, filled = wrapper._plan_training(
+            ["run", "--gpus-per-task=2", "--cpus-per-task=24"], p
+        )
+        self.assertEqual((tier["memory_gib"], filled), (200, ["--memory-per-task"]))
+        for invalid in ([], [1, 1], [0], [1, True], [2, 1]):
+            data["training"]["gpu_counts_per_node"] = invalid
+            with self.assertRaises(ValueError):
+                wrapper._training_limits(data)

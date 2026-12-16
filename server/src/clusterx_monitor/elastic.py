@@ -177,6 +177,18 @@ def normalize(cluster, raw, kind, state, now, workers=(), *, spot=False):
         else None,
         queue_transition_time=sdk._iso_time(status.get("update_time")),
         queue_key="spot" if spot else "elastic",
+        # Keep one request per role. A partial allocation is not a task specification.
+        training_requests=[
+            dict(
+                shape,
+                machine_types=(task.get("resource_spec") or {}).get("machine_types")
+                or [],
+            )
+            for task, (count, shape) in zip(tasks, shapes)
+            if count > 0
+        ]
+        if kind == "trainingJob"
+        else [],
         requested_cpu=requested_total("cpu"),
         requested_memory_gib=requested_total("memory_gib"),
         replicas=(spec.get("lws") or {}).get("replicas", spec.get("replicas"))

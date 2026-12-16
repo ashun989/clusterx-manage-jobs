@@ -1,6 +1,7 @@
 import { useState, lazy, Suspense, useMemo, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cpu, Layers3, Hourglass, Activity, ChevronRight } from "lucide-react";
+import { TrainingTiers } from "./TrainingTiers";
 import { PoolMetric, PoolInfo } from "./Pool";
 import { Attention } from "./Attention";
 import { api } from "../api";
@@ -52,6 +53,7 @@ function ResourceLine({
 
 export function Metrics({ d, jump }: Props) {
   const [open, show] = useState(false);
+  const [tierOpen, setTierOpen] = useState(false);
   const { elastic: p, spot: s } = d.queues;
   return (
     <>
@@ -62,6 +64,13 @@ export function Metrics({ d, jump }: Props) {
               <Layers3 size={18} />
             </span>
             <h2>P 弹性队列</h2>
+            {!!d.training_tiers?.length && (
+              <button className="tier-toggle" aria-expanded={tierOpen}
+                aria-controls={tierOpen ? "training-tiers" : undefined}
+                onClick={() => setTierOpen((value) => !value)}>
+                训练规格 <ChevronRight size={14} />
+              </button>
+            )}
             <button
               className="plain"
               onClick={() => jump({ view: "tasks", fleet: "elastic" })}
@@ -74,6 +83,9 @@ export function Metrics({ d, jump }: Props) {
             <ResourceLine label="CPU" value={p.cpu} unit="核" />
             <ResourceLine label="内存" value={p.memory} unit="GiB" />
           </div>
+          {tierOpen && !!d.training_tiers?.length && (
+            <TrainingTiers tiers={d.training_tiers} />
+          )}
           <div className="queue-foot">
             <PoolMetric
               c={d.capacity}

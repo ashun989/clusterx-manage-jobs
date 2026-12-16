@@ -149,20 +149,16 @@ def main() -> int:
         limits, source = clusterx_exec._resolve_training_policy(
             args.resource_policy, environment=advice.policy_env(monitor)
         )
+        machine = advice.configured_machine(config) if config_ok else None
+        supported = not machine or machine == limits.machine_type
         checks["training_policy"] = dict(
+            machine_supported=supported,
             source=source,
             valid=True,
-            limits=dict(
-                zip(
-                    (
-                        "cpu_per_gpu",
-                        "memory_gib_per_gpu",
-                        "zero_gpu_max_cpu_per_node",
-                        "zero_gpu_max_memory_gib_per_node",
-                    ),
-                    map(float, limits),
-                )
-            ),
+            limits={
+                key: float(value) for key, value in zip(limits._fields[:4], limits[:4])
+            },
+            tiers=limits.tiers() if supported else [],
         )
         monitor["degraded"] = bool(
             endpoint

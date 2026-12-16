@@ -5,13 +5,13 @@ description: Manage PT/SSP Clusterx training jobs and inspect PT Monitor GPU quo
 
 # Clusterx on PT
 
-Use the standalone Client v5. Check `clusterx-monitor-cli --version` if the installed client is uncertain. The Skill includes no executable client. Codex and Antigravity can use the same files.
+Use the standalone Client v5.1.0 or newer in the v5 series. Check `clusterx-monitor-cli --version` if the installed client is uncertain. The Skill includes no executable client. Codex and Antigravity can use the same files.
 
 ## Choose the data source
 
 - For quota, resource availability, accounts, history, cached tasks or alerts, follow [monitoring](references/monitoring.md). Query the configured Monitor from a machine with access. A read-only Monitor question needs no Clusterx login.
 - For pending jobs or missing data, follow [troubleshooting](references/troubleshooting.md). Report observation time and uncertainty.
-- For a training preview or submission, follow [submission](references/submission.md) and [resource policy](references/resource-policy.md). Run the preview with the same arguments as the proposed run.
+- For a training preview or submission, follow [submission](references/submission.md) and [resource policy](references/resource-policy.md). Check the per-node training tiers in preflight. For GPU jobs, let the wrapper fill omitted CPU and memory. Run the preview with the same arguments as the proposed run.
 - For project configuration, installation, identity and mount precedence, see [configuration](references/configuration.md). Keep credentials and private configuration values out of chat.
 - For current job state, Worker discovery, historical logs, stats or stopping, see [Clusterx CLI](references/clusterx-cli.md). Use `clusterx-exec --cwd <project> -- <command>` on a Linux development machine. Consult installed help for command details. Pass external previews through `clusterx-redact` on stdin.
 

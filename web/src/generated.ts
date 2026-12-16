@@ -166,6 +166,11 @@ export interface components {
         };
         /** Dashboard */
         Dashboard: {
+            /**
+             * Training Tiers
+             * @default []
+             */
+            training_tiers: components["schemas"]["TrainingTier"][];
             queues: components["schemas"]["Queues"];
             /** Snapshot Id */
             snapshot_id: string;
@@ -604,6 +609,17 @@ export interface components {
             /** Resource Violation */
             resource_violation: boolean;
             wait_check?: components["schemas"]["WaitCheck"] | null;
+        };
+        /** TrainingTier */
+        TrainingTier: {
+            /** Machine Type */
+            machine_type: string;
+            /** Gpu */
+            gpu: number;
+            /** Cpu */
+            cpu: number;
+            /** Memory Gib */
+            memory_gib: number;
         };
         /** ValidationError */
         ValidationError: {

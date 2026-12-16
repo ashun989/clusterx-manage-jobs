@@ -10,6 +10,17 @@ else:
     import pt
 
 
+def configured_machine(path):
+    """Match the SSP SDK default without exposing any other profile data."""
+    try:
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if config.get("default") == "ssp":
+            return config["ssp"].get("machine_type") or None
+    except (OSError, ValueError, AttributeError, KeyError, TypeError, yaml.YAMLError):
+        pass
+    return None
+
+
 def target_matches(path, board, cluster=None, queue=None):
     if not path:
         return None

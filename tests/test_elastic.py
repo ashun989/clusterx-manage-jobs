@@ -333,3 +333,59 @@ class ElasticTests(unittest.TestCase):
             s["workloads"][1]["placements"][0]["node"],
             s["workloads"][0]["placements"][0]["node"],
         )
+
+
+class TrainingSpecs(unittest.TestCase):
+    def test_exact_per_role_not_job_total(self):
+        from clusterx_monitor.dashboard import task_fields
+        from clusterx_monitor.models import TrainingConfig
+        from clusterx_monitor.notifications.rules import snapshot_signals
+
+        cfg = POLICY.training
+        self.assertEqual([t["gpu"] for t in cfg.tiers()], [1, 2, 4, 8])
+        src = raw()
+        result = evaluate(src, POLICY)
+        self.assertEqual(result["training_tiers"], cfg.tiers())
+        self.assertFalse(task_fields(result["workloads"][0])["resource_violation"])
+        for counts in ([], [1, 1], [0, 2], [True]):
+            with self.assertRaises(ValueError):
+                TrainingConfig(gpu_counts_per_node=counts)
+        for gpu, cpu, mem, violation in (
+            (1, 8, 64, True),
+            (2, 28, 239, True),
+            (3, 42, 360, True),
+            (4, 56, 480, False),
+            (0, 8, 64, False),
+            (0, 15, 64, True),
+            (1, None, 120, False),
+        ):
+            with self.subTest(shape=(gpu, cpu, mem)):
+                spec = job("multi", "A")
+                spec["spec"]["vc_job"]["tasks"].append(
+                    dict(
+                        replicas=2,
+                        resource_spec=dict(
+                            accelerate_device_count=gpu,
+                            cpu_count=cpu,
+                            memory_gib=mem,
+                            machine_types=[cfg.machine_type],
+                        ),
+                    )
+                )
+                src["workloads"] = [
+                    normalize(
+                        Mock(cfg={}), spec, "trainingJob", "RUNNING", NOW, workers(2)
+                    )
+                ]
+                board = evaluate(src, POLICY)
+                row = board["workloads"][0]
+                self.assertEqual(task_fields(row)["resource_violation"], violation)
+                if gpu and violation:
+                    self.assertIn("resource.training.tier", row["finding_codes"])
+                    self.assertIn("训练规格不匹配", task_fields(row)["issues"][0])
+                    signals = snapshot_signals(
+                        row, board, POLICY, NOW.timestamp(), False
+                    )
+                    self.assertIn(
+                        "resource.training.tier", str(signals["policy.resources"])
+                    )

@@ -29,10 +29,37 @@ class DevelopmentConfig(FrozenModel):
 
 
 class TrainingConfig(FrozenModel):
-    cpu_per_gpu: float = Field(default=14, gt=0, le=1024)
-    memory_gib_per_gpu: float = Field(default=120, gt=0, le=16384)
+    machine_type: str = Field(
+        default="n2ls.ie.i60b", pattern=r"^[a-zA-Z0-9_.-]{1,100}$"
+    )
+    gpu_counts_per_node: tuple[int, ...] = (1, 2, 4, 8)
+    cpu_per_gpu: int = Field(default=14, gt=0, le=1024)
+    memory_gib_per_gpu: int = Field(default=120, gt=0, le=16384)
     zero_gpu_max_cpu_per_node: float = Field(default=14, gt=0, le=4096)
     zero_gpu_max_memory_gib_per_node: float = Field(default=240, gt=0, le=65536)
+
+    @field_validator("gpu_counts_per_node", mode="before")
+    @classmethod
+    def ordered_counts(cls, counts):
+        if (
+            not isinstance(counts, (list, tuple))
+            or not counts
+            or any(type(n) is not int or not 1 <= n <= 1024 for n in counts)
+            or list(counts) != sorted(set(counts))
+        ):
+            raise ValueError("expected strictly increasing positive GPU counts")
+        return counts
+
+    def tiers(self):
+        return [
+            dict(
+                machine_type=self.machine_type,
+                gpu=g,
+                cpu=g * self.cpu_per_gpu,
+                memory_gib=g * self.memory_gib_per_gpu,
+            )
+            for g in self.gpu_counts_per_node
+        ]
 
 
 class InferenceConfig(FrozenModel):

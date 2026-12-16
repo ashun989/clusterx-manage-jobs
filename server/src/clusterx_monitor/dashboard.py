@@ -133,7 +133,15 @@ class Detail(Task):
     window_hours: int | None = None
 
 
+class TrainingTier(BaseModel):
+    machine_type: str
+    gpu: int
+    cpu: int
+    memory_gib: int
+
+
 class Dashboard(BaseModel):
+    training_tiers: list[TrainingTier] = []
     queues: Queues
     snapshot_id: str
     generated_at: str

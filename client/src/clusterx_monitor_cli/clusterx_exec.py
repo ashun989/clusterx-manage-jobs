@@ -13,7 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import Mapping
+from typing import Mapping, NamedTuple
 
 import requests
 import yaml
@@ -49,27 +49,27 @@ MONITOR_URL_ENV = "CLUSTERX_MONITOR_URL"
 CLUSTERX_USER_ENV = "CLUSTERX_USER"
 
 
-def _resource_option(clusterx_args: list[str], name: str, default: str) -> str:
-    value = default
-    index = 1
-    while index < len(clusterx_args):
-        argument = clusterx_args[index]
-        if argument == "--":
-            break
-        if argument == name:
-            if index + 1 >= len(clusterx_args):
-                raise ValueError(f"{name} requires a value")
-            value = clusterx_args[index + 1]
-            index += 2
-            continue
-        prefix = name + "="
-        if argument.startswith(prefix):
-            value = argument[len(prefix) :]
-        index += 1
-    return value
+class TrainingPolicy(NamedTuple):
+    cpu_per_gpu: Decimal
+    memory_gib_per_gpu: Decimal
+    zero_gpu_max_cpu_per_node: Decimal
+    zero_gpu_max_memory_gib_per_node: Decimal
+    machine_type: str
+    gpu_counts_per_node: tuple[int, ...]
+
+    def tiers(self):
+        return [
+            dict(
+                machine_type=self.machine_type,
+                gpu=g,
+                cpu=int(g * self.cpu_per_gpu),
+                memory_gib=int(g * self.memory_gib_per_gpu),
+            )
+            for g in self.gpu_counts_per_node
+        ]
 
 
-def _training_limits(payload: object) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+def _training_limits(payload: object) -> TrainingPolicy:
     if not isinstance(payload, dict):
         raise ValueError("resource policy must be an object")
     try:
@@ -92,10 +92,33 @@ def _training_limits(payload: object) -> tuple[Decimal, Decimal, Decimal, Decima
     ):
         if not value.is_finite() or value <= 0:
             raise ValueError(f"resource policy {name} must be positive")
-    return cpu_per_gpu, memory_gib_per_gpu, zero_gpu_max_cpu, zero_gpu_max_memory
+    machine = training.get("machine_type", "n2ls.ie.i60b")
+    counts = training.get("gpu_counts_per_node", [1, 2, 4, 8])
+    if not isinstance(machine, str) or not re.fullmatch(
+        r"[a-zA-Z0-9_.-]{1,100}", machine
+    ):
+        raise ValueError("invalid training machine_type")
+    if (
+        not isinstance(counts, list)
+        or not counts
+        or any(type(n) is not int or not 1 <= n <= 1024 for n in counts)
+        or counts != sorted(set(counts))
+    ):
+        raise ValueError("invalid training gpu_counts_per_node")
+    for value, maximum in ((cpu_per_gpu, 1024), (memory_gib_per_gpu, 16384)):
+        if value != value.to_integral_value() or value > maximum:
+            raise ValueError("invalid GPU training tier")
+    return TrainingPolicy(
+        cpu_per_gpu,
+        memory_gib_per_gpu,
+        zero_gpu_max_cpu,
+        zero_gpu_max_memory,
+        machine,
+        tuple(counts),
+    )
 
 
-def _load_training_policy(path: Path) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+def _load_training_policy(path: Path) -> TrainingPolicy:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -105,7 +128,7 @@ def _load_training_policy(path: Path) -> tuple[Decimal, Decimal, Decimal, Decima
 
 def _load_monitor_training_policy(
     endpoint: str,
-) -> tuple[Decimal, Decimal, Decimal, Decimal] | None:
+) -> TrainingPolicy | None:
     try:
         response = requests.get(
             endpoint.rstrip("/") + "/api/v1/policy",
@@ -130,7 +153,7 @@ def _resolve_training_policy(
     explicit_path: str | None,
     *,
     environment: Mapping[str, str] | None = None,
-) -> tuple[tuple[Decimal, Decimal, Decimal, Decimal], str]:
+) -> tuple[TrainingPolicy, str]:
     env = os.environ if environment is None else environment
     if explicit_path:
         return _load_training_policy(Path(explicit_path)), "explicit --resource-policy"
@@ -200,49 +223,100 @@ def _memory_gib(value: str) -> Decimal:
     return amount
 
 
-def _validate_training_resources(
-    clusterx_args: list[str],
-    limits: tuple[Decimal, Decimal, Decimal, Decimal],
-) -> str | None:
-    if not clusterx_args or clusterx_args[0] != "run":
-        return None
-    try:
-        gpu_text = _resource_option(clusterx_args, "--gpus-per-task", "0")
-        cpu_text = _resource_option(clusterx_args, "--cpus-per-task", "4")
-        memory_text = _resource_option(clusterx_args, "--memory-per-task", "10")
-        gpus = Decimal(gpu_text)
-        cpus = Decimal(cpu_text)
-        memory = _memory_gib(memory_text)
-    except (ValueError, InvalidOperation) as error:
-        return f"invalid Clusterx training resources: {error}"
-    if not gpus.is_finite() or gpus < 0 or gpus != gpus.to_integral_value():
-        return "invalid Clusterx training resources: --gpus-per-task must be a non-negative integer"
-    if not cpus.is_finite() or cpus < 0:
-        return (
-            "invalid Clusterx training resources: --cpus-per-task must be non-negative"
+RESOURCE_FLAGS = ("--gpus-per-task", "--cpus-per-task", "--memory-per-task")
+
+
+def _run_options(args):
+    """Split SDK options from the runner, preserving repeated mounts and env."""
+    i = 1
+    while i < len(args):
+        flag = args[i]
+        if flag == "--" or not flag.startswith("-"):
+            break
+        if (
+            "=" in flag
+            or flag
+            in {"--no-env", "--enable-privileged", "--empty-mount", "--help", "-h"}
+            or (len(flag) > 2 and flag[:2] in {"-N", "-J", "-e", "-q", "-p", "-C"})
+        ):
+            i += 1
+        else:
+            if i + 1 == len(args) or args[i + 1].startswith("--"):
+                raise ValueError(f"{flag} requires a value")
+            i += 2
+    return args[:i], args[i:]
+
+
+def _plan_training(options, policy, configured_machine=None):
+    """Return the exact argv used for both preview and execution."""
+    values = {}
+    rest = ["run"]
+    i = 1
+    while i < len(options):
+        flag, equal, value = options[i].partition("=")
+        if flag not in RESOURCE_FLAGS:
+            rest.append(options[i])
+        else:
+            if flag in values:
+                raise ValueError(f"duplicate {flag}")
+            if not equal:
+                i += 1
+                if i == len(options):
+                    raise ValueError(f"{flag} requires a value")
+                value = options[i]
+            values[flag] = value
+        i += 1
+    gpu_flag, cpu_flag, mem_flag = RESOURCE_FLAGS
+    gpu_text = values.get(gpu_flag, "0")
+    if not re.fullmatch("[0-9]+", gpu_text):
+        raise ValueError(f"{gpu_flag} must be a non-negative integer")
+    gpu = int(gpu_text)
+    if not gpu:
+        cpu = Decimal(values.get(cpu_flag, "4"))
+        memory = _memory_gib(values.get(mem_flag, "10"))
+        if not cpu.is_finite() or not 0 <= cpu <= policy.zero_gpu_max_cpu_per_node:
+            raise ValueError(
+                f"0 GPU training requires 0–{policy.zero_gpu_max_cpu_per_node:g} CPU per node"
+            )
+        if memory > policy.zero_gpu_max_memory_gib_per_node:
+            raise ValueError(
+                f"0 GPU training allows at most {policy.zero_gpu_max_memory_gib_per_node:g} GiB per node"
+            )
+        return options, None, []
+    machine = _option(
+        options, ("--machine-type",), configured_machine or policy.machine_type
+    )
+    if machine != policy.machine_type:
+        raise ValueError(
+            f"No training tiers for this machine type in the {policy.machine_type} policy"
         )
-    cpu_per_gpu, memory_per_gpu, zero_gpu_max_cpu, zero_gpu_max_memory = limits
-    maximum = zero_gpu_max_cpu if gpus == 0 else gpus * cpu_per_gpu
-    if cpus > maximum:
-        rule = (
-            "zero_gpu_max_cpu_per_node" if gpus == 0 else "gpus_per_task × cpu_per_gpu"
+    tier = next((x for x in policy.tiers() if x["gpu"] == gpu), None)
+    if not tier:
+        raise ValueError(
+            f"{machine} requires one of {list(policy.gpu_counts_per_node)} GPUs per node"
         )
-        return (
-            f"refusing Clusterx run: {cpus:g} CPU exceeds the per-task limit "
-            f"{maximum:g} for {gpus:g} GPU ({rule})"
+    cpu = Decimal(values.get(cpu_flag, str(tier["cpu"])))
+    memory = _memory_gib(values.get(mem_flag, str(tier["memory_gib"])))
+    if not cpu.is_finite() or cpu != tier["cpu"] or memory != tier["memory_gib"]:
+        raise ValueError(
+            f"{machine} requires exactly {gpu} GPU / {tier['cpu']} CPU / "
+            f"{tier['memory_gib']} GiB per node. Omit --cpus-per-task and "
+            "--memory-per-task to fill them automatically."
         )
-    memory_maximum = zero_gpu_max_memory if gpus == 0 else gpus * memory_per_gpu
-    if memory > memory_maximum:
-        rule = (
-            "zero_gpu_max_memory_gib_per_node"
-            if gpus == 0
-            else "gpus_per_task × memory_gib_per_gpu"
-        )
-        return (
-            f"refusing Clusterx run: {memory:g} GiB memory exceeds the per-task limit "
-            f"{memory_maximum:g} GiB for {gpus:g} GPU ({rule})"
-        )
-    return None
+    # The SDK takes integer GiB. Normalize supported equivalent input units once.
+    flags = [
+        gpu_flag,
+        str(gpu),
+        cpu_flag,
+        str(tier["cpu"]),
+        mem_flag,
+        str(tier["memory_gib"]),
+    ]
+    return (
+        ["run", *flags, *rest[1:]],
+        tier,
+        [k for k in (cpu_flag, mem_flag) if k not in values],
+    )
 
 
 def _unsafe_shell_command(clusterx_args: list[str]) -> tuple[str, str] | None:
@@ -317,9 +391,9 @@ def _summary(args, board, user, info):
     nodes = int(_option(args, ("--num-nodes", "-N"), "1"))
     if nodes <= 0:
         raise ValueError("--num-nodes must be positive")
-    gpu = int(Decimal(_resource_option(args, "--gpus-per-task", "0")))
-    cpu = float(_resource_option(args, "--cpus-per-task", "4"))
-    memory = float(_memory_gib(_resource_option(args, "--memory-per-task", "10")))
+    gpu = int(Decimal(_option(args, ("--gpus-per-task",), "0")))
+    cpu = float(_option(args, ("--cpus-per-task",), "4"))
+    memory = float(_memory_gib(_option(args, ("--memory-per-task",), "10")))
     result = dict(
         nodes=nodes, gpu=gpu * nodes, cpu=cpu * nodes, memory_gib=memory * nodes
     )
@@ -412,8 +486,9 @@ def main() -> int:
                 file=sys.stderr,
             )
         try:
-            cluster = _option(clusterx_args, ("--cluster-name", "-C"))
-            queue = _option(clusterx_args, ("--queue", "--partition", "-q", "-p"))
+            options, runner = _run_options(clusterx_args)
+            cluster = _option(options, ("--cluster-name", "-C"))
+            queue = _option(options, ("--queue", "--partition", "-q", "-p"))
             info, board = advice.inspect_target(
                 endpoint, selection.path, user, cluster, queue
             )
@@ -426,10 +501,13 @@ def main() -> int:
                     "warning: Monitor policy unavailable, invalid or unmatched; using local resource policy",
                     file=sys.stderr,
                 )
-            error = _validate_training_resources(clusterx_args, limits)
-            if error:
-                raise ValueError(error)
-            summary = _summary(clusterx_args, board, user, info)
+            options, tier, filled = _plan_training(
+                options, limits, advice.configured_machine(selection.path)
+            )
+            clusterx_args = [*options, *runner]
+            summary = _summary(options, board, user, info)
+            if tier:
+                summary.update(per_node=tier, auto_filled=filled)
             summary["policy_source"] = source
             if args.preview:
                 print(json.dumps(summary, ensure_ascii=False))

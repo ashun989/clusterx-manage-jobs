@@ -193,6 +193,7 @@ def evaluate(raw, policy):
             )
         )
     snap.update(
+        training_tiers=policy.training.tiers(),
         queues=queue_views(snap, policy, complete),
         groups=groups,
         users=[
