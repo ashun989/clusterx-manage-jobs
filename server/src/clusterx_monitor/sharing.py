@@ -12,6 +12,10 @@ def evaluate(raw, policy):
     gpu = snap["resources"]["DEVICE"]
     now = datetime.fromisoformat(snap["generated_at"]).astimezone(timezone.utc)
     members = {u: name for name, g in policy.groups.items() for u in g.members}
+    members.pop("unknown", None)
+    roster = defaultdict(set)
+    for user, group in members.items():
+        roster[group].add(user)
     targets = {name: g.gpu_quota for name, g in policy.groups.items()}
     explicit = sum(n for n in targets.values() if isinstance(n, int))
     if targets["default"] == "remainder":
@@ -35,6 +39,8 @@ def evaluate(raw, policy):
         group = "unattributed" if user == "unknown" else members.get(user, "default")
         row["group"] = group
         by_group[group].append(row)
+        if user != "unknown":
+            roster[group].add(user)
         by_user[user].append(row)
         row["telemetry"] = metrics([row])
         row["policy_status"], row["policy_findings"] = "pending", []
@@ -132,7 +138,7 @@ def evaluate(raw, policy):
                 extra_gpu=excess,
                 status=status,
                 coordinate_with=demand,
-                members=sorted({w["user"] for w in items}),
+                members=sorted(roster[name]),
                 pending_pressure=pressure([w for w in eligible if w["group"] == name]),
                 **totals,
             )
@@ -140,8 +146,12 @@ def evaluate(raw, policy):
     snap.update(
         groups=groups,
         users=[
-            dict(user=u, group=items[0]["group"], **summary(items))
-            for u, items in sorted(by_user.items())
+            dict(
+                user=u,
+                group="unattributed" if u == "unknown" else members.get(u, "default"),
+                **summary(by_user[u]),
+            )
+            for u in sorted(members.keys() | by_user.keys())
         ],
         alerts=alerts,
         workloads=active,

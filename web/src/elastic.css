@@ -187,10 +187,23 @@
 .eq-me {
   margin: 16px 0;
   padding: 14px 24px;
-  gap: 4%;
+  gap: 14px 2%;
   flex-wrap: wrap;
 }
-.eq-me button {
+.eq-members {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 8px;
+  padding: 0 20px 16px;
+}
+.eq-members button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.eq-members small {
+  display: block;
+}
+.eq-me-actions {
   margin-left: auto;
 }
 .eq-me b {
@@ -378,7 +391,7 @@
   .eq-me {
     padding: 15px;
   }
-  .eq-me button {
+  .eq-me-actions {
     margin-left: 0;
   }
   .eq-metrics b {

@@ -70,6 +70,40 @@ POLICY = PolicyConfig(
 
 
 class ElasticTests(unittest.TestCase):
+    def test_roster_includes_idle_members_without_changing_accounting(self):
+        policy = PolicyConfig(
+            groups={
+                **POLICY.groups,
+                "beta": {"gpu_quota": 16, "members": ["b", " Idle "]},
+            }
+        )
+        original = evaluate(raw(), POLICY)
+        result = evaluate(raw(), policy)
+        self.assertEqual(result["groups"][1]["members"], ["b", "idle"])
+        users = {u["user"]: u for u in result["users"]}
+        self.assertEqual(users["b"]["waiting_gpu"], 16)
+        self.assertEqual(users["idle"]["group"], "beta")
+        for key in ("allocated_gpu", "waiting_gpu", "workload_count"):
+            self.assertEqual(users["idle"][key], 0)
+        for key in ("capacity", "pending_pressure", "telemetry", "alerts"):
+            self.assertEqual(result[key], original[key])
+
+    def test_empty_groups_and_dynamic_default_members(self):
+        r = raw()
+        r["workloads"][0]["user"] = "guest"
+        r["workloads"][1]["user"] = "unknown"
+        result = evaluate(r, POLICY)
+        groups = {g["group"]: g for g in result["groups"]}
+        self.assertEqual(groups["alpha"]["members"], ["a"])
+        self.assertEqual(groups["alpha"]["allocated_gpu"], 0)
+        self.assertEqual(groups["default"]["members"], ["guest"])
+        self.assertEqual(groups["unattributed"]["members"], [])
+        self.assertFalse(result["pending_complete"])
+        r["workloads"] = []
+        result = evaluate(r, POLICY)
+        self.assertEqual([u["user"] for u in result["users"]], ["a", "b"])
+        self.assertTrue(all(u["workload_count"] == 0 for u in result["users"]))
+
     def test_other_group_pressure_is_advisory(self):
         s = evaluate(raw(), POLICY)
         self.assertEqual(s["groups"][0]["status"], "coordinate")

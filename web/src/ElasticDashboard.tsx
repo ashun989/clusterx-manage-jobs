@@ -45,10 +45,22 @@ type Group = {
 };
 export type Queue = Omit<
   Snapshot,
-  "workloads" | "pending_workloads" | "groups" | "schema_version" | "capacity"
+  | "users"
+  | "workloads"
+  | "pending_workloads"
+  | "groups"
+  | "schema_version"
+  | "capacity"
 > & {
   schema_version: 3;
   groups: Group[];
+  users: {
+    user: string;
+    group: string;
+    allocated_gpu: number;
+    waiting_gpu: number;
+    workload_count: number;
+  }[];
   workloads: Task[];
   pending_workloads: Task[];
   pending_complete: boolean;
@@ -306,9 +318,10 @@ export function Usage({ snapshot: s }: { snapshot: Queue }) {
       (b.waiting_gpu ?? 0) - (a.waiting_gpu ?? 0) || b.total_gpu - a.total_gpu,
   );
   const key = "pt-monitor:user:" + s.queue;
-  const [me, setMe] = useState(() => localStorage.getItem(key) ?? "");
+  const [account, setMe] = useState(() => localStorage.getItem(key) ?? "");
+  const [activeOnly, setActiveOnly] = useState(false);
   const [group, setGroup] = useState(""),
-    [person, setPerson] = useState(""),
+    [requestedPerson, setPerson] = useState(""),
     [filter, setFilter] = useState(""),
     [q, setQ] = useState("");
   const groups = [...s.groups].sort(
@@ -316,8 +329,31 @@ export function Usage({ snapshot: s }: { snapshot: Queue }) {
       b.allocated_gpu - a.allocated_gpu || a.group.localeCompare(b.group),
   );
   const selected = groups.find((g) => g.group === group);
-  const mine = all.filter((t) => t.user === me);
-  const ownGroup = groups.find((g) => g.group === mine[0]?.group);
+  const users = new Map(
+    s.users.filter((u) => u.user !== "unknown").map((u) => [u.user, u]),
+  );
+  const mine = users.get(account);
+  const me = mine?.user ?? "";
+  const ownGroup = groups.find((g) => g.group === mine?.group);
+  const visible = (name: string) =>
+    users.has(name) && (!activeOnly || !!users.get(name)?.workload_count);
+  const person = visible(requestedPerson) ? requestedPerson : "";
+  const options = groups.map((g) => {
+    const names = g.members.filter(visible);
+    return names.length ? (
+      <optgroup key={g.group} label={g.group}>
+        {names.map((name) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </optgroup>
+    ) : null;
+  });
+  const members = selected?.members.filter(visible) ?? [];
+  useEffect(() => {
+    if (!person && requestedPerson) setPerson("");
+  }, [person, requestedPerson]);
   const rows = all.filter(
     (t) =>
       (!person || t.user === person) &&
@@ -345,11 +381,10 @@ export function Usage({ snapshot: s }: { snapshot: Queue }) {
     localStorage.setItem(key, name);
     scope("", name);
   }
-  const users = [...new Set([...all.map((t) => t.user), me])]
-    .filter((u) => u && u !== "unknown")
-    .sort();
-  const target = ownGroup?.gpu_quota;
-  const left = target == null ? null : target - ownGroup!.allocated_gpu;
+  const left =
+    ownGroup?.gpu_quota == null
+      ? null
+      : ownGroup.gpu_quota - ownGroup.allocated_gpu;
   return (
     <>
       <section className="eq-panel eq-me">
@@ -357,45 +392,84 @@ export function Usage({ snapshot: s }: { snapshot: Queue }) {
           <b>我的用量</b>
           <small>选择仅保存在此浏览器</small>
         </div>
-        <select
-          aria-label="选择我的账号"
-          value={me}
-          onChange={(e) => choose(e.target.value)}
-        >
-          <option value="">选择集群账号</option>
-          {users.map((u) => (
-            <option key={u}>{u}</option>
-          ))}
-        </select>
-        {me ? (
+        <div className="eq-tools">
+          <select
+            aria-label="成员范围"
+            value={activeOnly ? "active" : "all"}
+            onChange={(e) => setActiveOnly(e.target.value === "active")}
+          >
+            <option value="all">全部成员</option>
+            <option value="active">仅活跃成员</option>
+          </select>
+          <select
+            aria-label="选择我的账号"
+            value={visible(me) ? me : ""}
+            onChange={(e) => choose(e.target.value)}
+          >
+            <option value="">
+              {me && !visible(me) ? me + "（已选）" : "选择集群账号"}
+            </option>
+            {options}
+          </select>
+        </div>
+        {mine && ownGroup ? (
           <>
             <div>
-              <b>{sum(mine, "total_gpu")} 卡</b>
+              <b>{mine.allocated_gpu} 卡</b>
               <small>
-                {mine.length} 个任务 · 待分配 {sum(mine, "waiting_gpu")} 卡
+                {mine.workload_count} 个任务 · 待分配{" "}
+                {s.pending_complete ? mine.waiting_gpu : "—"} 卡
               </small>
             </div>
             <div>
-              <b>{ownGroup?.group ?? "暂无活跃任务"}</b>
+              <b>
+                {ownGroup.group} · 组内用量 {ownGroup.allocated_gpu}
+                {ownGroup.gpu_quota != null && " / " + ownGroup.gpu_quota} 卡
+              </b>
               <small>
-                {!s.pending_complete
-                  ? "明细待核实"
-                  : left == null
-                    ? "无可用组目标"
-                    : left >= 0
-                      ? "组内目标余量 " + left + " 卡"
-                      : "共享使用 " + -left + " 卡"}
+                {!s.pending_complete ? (
+                  <>
+                    <span>明细待核实</span>
+                    {left != null &&
+                      " · 按已归属任务估算余量 " + Math.max(0, left) + " 卡"}
+                  </>
+                ) : left == null ? (
+                  "无可用组目标"
+                ) : (
+                  <>
+                    组内目标余量 {Math.max(0, left)} 卡
+                    {left < 0 && (
+                      <>
+                        {" "}
+                        · <span>共享使用 {-left} 卡</span>
+                      </>
+                    )}
+                  </>
+                )}
               </small>
             </div>
-            <button
-              aria-pressed={person === me}
-              onClick={() => scope("", person === me ? "" : me)}
-            >
-              {person === me ? "查看全部" : "只看我的"}
-            </button>
+            <div className="eq-tools eq-me-actions">
+              <button
+                aria-pressed={group === ownGroup.group && !person}
+                onClick={() => scope(ownGroup.group)}
+              >
+                查看本组
+              </button>
+              <button
+                aria-pressed={person === me}
+                onClick={() => {
+                  if (!visible(me)) setActiveOnly(false);
+                  scope("", person === me ? "" : me);
+                }}
+              >
+                {person === me ? "查看全部" : "只看我的"}
+              </button>
+            </div>
           </>
         ) : (
-          <span>选择有任务的账号查看用量，展开任务可订阅邮件提醒。</span>
+          <span>
+            选择账号查看个人用量和组内剩余额度，点击组名查看成员明细。
+          </span>
         )}
       </section>
       <div className="eq-columns">
@@ -475,9 +549,7 @@ export function Usage({ snapshot: s }: { snapshot: Queue }) {
               onChange={(e) => scope("", e.target.value)}
             >
               <option value="">全部账号</option>
-              {users.map((u) => (
-                <option key={u}>{u}</option>
-              ))}
+              {options}
             </select>
             <select
               aria-label="按状态筛选"
@@ -492,6 +564,35 @@ export function Usage({ snapshot: s }: { snapshot: Queue }) {
               ))}
             </select>
           </div>
+          {selected && (
+            <div className="eq-members" role="group" aria-label="组内成员">
+              {members.map((name) => {
+                const u = users.get(name)!;
+                return (
+                  <button
+                    key={name}
+                    aria-pressed={person === name}
+                    onClick={() => scope(group, person === name ? "" : name)}
+                  >
+                    <strong>{name}</strong> · {u.allocated_gpu} 卡
+                    <small>
+                      {!s.pending_complete
+                        ? "明细待核实"
+                        : u.workload_count
+                          ? u.workload_count +
+                            " 个任务 · 待分配 " +
+                            u.waiting_gpu +
+                            " 卡"
+                          : "暂无任务"}
+                    </small>
+                  </button>
+                );
+              })}
+              {!members.length && (
+                <small>{activeOnly ? "暂无活跃成员" : "暂无已识别成员"}</small>
+              )}
+            </div>
+          )}
           <div className="eq-head">
             <span>任务 / 成员</span>
             <span>进度</span>
@@ -541,7 +642,7 @@ function Dashboard() {
         <img src="/clusterx-icon.svg" width="36" height="36" alt="" />
         <div>
           <h1>PT 资源看板</h1>
-          <small>{s?.queue ?? "Clusterx Monitor"} · v3.0</small>
+          <small>{s?.queue ?? "Clusterx Monitor"} · v3.1</small>
         </div>
         <div className="eq-tools">
           <span

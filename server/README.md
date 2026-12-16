@@ -31,7 +31,9 @@ and takes no scheduling action. Incomplete attribution suppresses coordination
 and makes readiness fail. A temporary telemetry gap is reported separately.
 
 Keep `node_allocation.enabled` false and omit node lists. Use multiples of
-eight for numeric GPU targets. The default group's members are derived. Its
+eight for numeric GPU targets. Snapshots expose configured
+member accounts to dashboard viewers, including those with no tasks. The
+default group includes only currently observed unlisted accounts. Its
 optional `remainder` target is the nonnegative difference between the queue
 quota and explicit targets. Excess targets produce a warning and are never
 rescaled automatically. Use a separate history database for each queue.

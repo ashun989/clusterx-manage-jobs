@@ -5,7 +5,10 @@ administrator editor for the local resource and group policies.
 
 ## Using the dashboard
 
-Select an active account under 我的用量 to see its tasks and group headroom.
+我的用量 lists all configured accounts by group and current default-group
+accounts. Idle members can see their group's usage and remaining soft target.
+Click a group to browse members and their usage. 仅活跃成员 limits the list to
+accounts with tasks, including those still waiting for GPUs.
 The selection is a local viewing preference. The mailbox session controls
 subscriptions independently. Filter by group, account, stage or free text.
 Expand a task for worker placements, per-card metrics, logs and email settings.
