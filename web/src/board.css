@@ -601,9 +601,83 @@ footer,
 .drawer textarea {
   width: 100%;
 }
-footer {
-  text-align: center;
-  margin: 6px 0;
+.releases {
+  background: var(--accent-surface);
+  border-radius: 10px;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+.releases summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  list-style: none;
+  padding: 10px 14px;
+}
+.releases summary::-webkit-details-marker {
+  display: none;
+}
+.releases strong,
+.releases svg {
+  flex: none;
+  color: var(--accent-strong);
+}
+.releases svg {
+  margin-left: auto;
+}
+.releases[open] svg {
+  transform: rotate(180deg);
+}
+.releases > div {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0 0 10px 10px;
+  padding: 14px 18px;
+}
+.board .releases h2 {
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.releases ul {
+  padding-left: 18px;
+  margin: 0;
+  line-height: 1.8;
+}
+.releases p {
+  margin: 0 0 14px;
+}
+.developer {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  gap: 10px 20px;
+  padding-top: 18px;
+  font-size: 13px;
+}
+.developer a {
+  color: var(--accent-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.developer a:hover,
+.developer a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 600px) {
+  .releases summary {
+    font-size: 12px;
+    padding: 9px 11px;
+    gap: 8px;
+  }
+  .developer {
+    gap: 8px 14px;
+  }
 }
 @media (max-width: 1050px) {
   .mast .wrap {

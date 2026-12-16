@@ -33,6 +33,21 @@ window.__CLUSTERX_MONITOR_CONFIG__ = {
 };
 ```
 
+You can also set `developer` in the deployed `config.js` to display contact
+details in the footer. These fields are visible to every dashboard visitor.
+Keep real values in the private deployment configuration, outside Git.
+
+```js
+window.__CLUSTERX_MONITOR_CONFIG__.developer = {
+  name: "Example",
+  feishuOpenId: "ou_example",
+  email: "dev@example.org",
+};
+```
+
+The header uses the Web package version. Update the summary and dated entries
+in `src/features/BoardInfo.tsx` when publishing a new Web release.
+
 When the Web origin differs from the API origin, configure the Server with the
 same origin using one or more `--allowed-origin` options.
 

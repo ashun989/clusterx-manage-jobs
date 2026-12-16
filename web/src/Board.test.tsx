@@ -14,6 +14,8 @@ import { csv } from "./features/History";
 import { mock } from "./mock";
 import { type Dashboard, type Report } from "./types";
 import { useState } from "react";
+import { version } from "../package.json";
+import { ReleaseNotes, DeveloperContact } from "./features/BoardInfo";
 const d = mock("/dashboard") as Dashboard;
 const me = "researcher-16";
 function Wrapper({ source = d }: { source?: Dashboard }) {
@@ -117,4 +119,43 @@ it("quotes CSV fields and neutralizes formula prefixes", () => {
   const r = mock("/analytics") as Report;
   r.users[0].name = '=x,"a"';
   expect(csv(r)).toContain(`"'=x,""a"""`);
+});
+
+it("shows highlights before opening the release notes", () => {
+  render(<ReleaseNotes />);
+  const line = screen.getByText(/全员用量、逐卡明细/);
+  expect(line).toBeVisible();
+  expect(line.closest("summary")).toHaveTextContent("v" + version + " 更新");
+  const notes = line.closest("details")!;
+  expect(notes.open).toBe(false);
+  fireEvent.click(line);
+  expect(notes.open).toBe(true);
+  expect(screen.getByText(/历史分析支持按队列/)).toBeVisible();
+});
+it("uses deployment contacts and omits missing or invalid links", () => {
+  const { container, rerender } = render(<DeveloperContact />);
+  expect(container).toBeEmptyDOMElement();
+  const developer = {
+    name: "示例",
+    email: "dev@example.org",
+    feishuOpenId: "ou_example",
+  };
+  vi.stubGlobal("__CLUSTERX_MONITOR_CONFIG__", { developer });
+  try {
+    rerender(<DeveloperContact />);
+    expect(screen.getByRole("link", { name: /飞书.*示例/ })).toHaveAttribute(
+      "href",
+      "https://applink.feishu.cn/client/chat/open?openId=ou_example",
+    );
+    expect(
+      screen.getByRole("link", { name: "dev@example.org" }),
+    ).toHaveAttribute("href", "mailto:dev@example.org");
+    developer.feishuOpenId = "bad&redirect=other";
+    developer.email = "dev@example.org?cc=other";
+    rerender(<DeveloperContact />);
+    expect(screen.queryByRole("link")).toBeNull();
+    expect(screen.getByText(/飞书.*示例/)).toBeVisible();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -8,6 +8,7 @@ import { Account, Members } from "./features/Members";
 import { Metrics, Overview } from "./features/Overview";
 import { Tasks } from "./features/Tasks";
 import { type Jump, warning, demo } from "./types";
+import { DeveloperContact, ReleaseNotes } from "./features/BoardInfo";
 import "./styles.css";
 import "./board.css";
 const Drawer = lazy(() =>
@@ -124,6 +125,7 @@ function Board() {
         </div>
       </header>
       <main className="wrap board">
+        <ReleaseNotes />
         <div className="between title">
           <div>
             <h1>{tabs[page as keyof typeof tabs]}</h1>
@@ -204,15 +206,11 @@ function Board() {
                 />
               )}
             </Suspense>
-            <footer>
-              PT Monitor · v4　软配额允许共享。其他组至少 {d.min_jobs}{" "}
-              个任务等待 {d.min_wait_minutes}{" "}
-              分钟且仍缺卡时提示协调，系统不会停止任务。
-            </footer>
           </>
         ) : (
           !q.error && <p className="empty">正在读取队列快照…</p>
         )}
+        <DeveloperContact />
         {admin && (
           <Suspense fallback={null}>
             <Admin
