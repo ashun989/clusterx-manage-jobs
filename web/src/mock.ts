@@ -35,6 +35,7 @@ export function mock(path: string) {
     workload_name: "vision-stage-" + i,
     resource_name: "vision-" + i,
     type: "trainingJob",
+    cpu_spot: false,
     stage: i < 15 ? "RUNNING" : "WAITING",
     total_gpu: i < 15 ? 16 : 0,
     requested_gpu: i < 15 ? 16 : 8,

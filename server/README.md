@@ -1,6 +1,6 @@
 # clusterx-monitor-server
 
-The Server is the read-only Monitor service for the single queue selected by
+The Server is the read-only Monitor service for the elastic GPU queue selected by
 the configured Clusterx profile. It collects queue data, evaluates resource
 and group policy, stores aggregate history, exposes the HTTP API, and can
 optionally serve a built Web directory.
@@ -11,6 +11,15 @@ The production collector requires an ELASTIC GPU queue. The v3 snapshot
 combines queue quotas, TrainingJob workers, queue-scoped AID/AIR inventory
 and workload UID telemetry. AID container addresses do not identify hosts.
 A single unambiguous telemetry match is required to display an AID placement.
+
+The same workspace's CPU-only SPOT development machines on cluster-cpu
+appear in the inventory with `cpu_spot=true`. Only matching workspace paths
+and CPU queues in the same region are eligible. Instance counts include
+running development machines on both queues. CPU SPOT tasks are excluded
+from GPU wait checks, quota pressure and historical queue activity totals.
+The AIR LWS request sums container resources across all replicas, counting
+the leader once per group. Running service totals use the requested shape,
+which may differ from actual allocation while scaling.
 
 Read `capacity.total_gpu`, `allocated_gpu`, and `remaining_gpu` as quota
 counters. The optional `capacity.pool` comes from the cluster linked by the

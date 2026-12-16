@@ -23,18 +23,62 @@ import { Options } from "./Members";
 export function Stage({ stage }: { stage: Task["stage"] }) {
   return <span className={"phase " + stage}>{stages[stage]}</span>;
 }
+const kinds: Record<string, string> = {
+  trainingJob: "训练",
+  aid: "开发机",
+  air: "推理部署",
+  spot: "闲时开发机",
+};
+export function taskKind(t: Task) {
+  return kinds[t.cpu_spot ? "spot" : t.type] ?? t.type;
+}
+export function SpotSummary({ d, jump }: { d: Dashboard; jump: Jump }) {
+  const tasks = d.tasks.filter((t) => t.cpu_spot);
+  if (!tasks.length) return null;
+  const running = tasks.filter((t) => t.stage === "RUNNING");
+  const sum = (key: "total_cpu" | "total_memory_gib") =>
+    running.some((t) => t[key] == null)
+      ? null
+      : running.reduce((n, t) => n + (t[key] ?? 0), 0);
+  const issues = running.filter((t) => t.resource_violation).length;
+  return (
+    <button
+      className="spot-summary"
+      onClick={() => jump({ view: "tasks", kind: "spot" })}
+    >
+      <b>CPU 闲时开发机</b>
+      <span>
+        运行 {running.length} 台
+        {tasks.length > running.length &&
+          ` · 排队 ${tasks.length - running.length} 台`}
+      </span>
+      <span>
+        运行申请量 {fmt(sum("total_cpu"), " 核")} ·{" "}
+        {fmt(sum("total_memory_gib"), " GiB")}
+      </span>
+      {issues > 0 && <span className="spot-limit">{issues} 台超限</span>}
+      <small>单独统计，不占 P 队列配额　查看明细 →</small>
+    </button>
+  );
+}
 export function matches(t: Task, f: Record<string, string>) {
   return (
+    (!f.kind || (f.kind === "spot" ? t.cpu_spot : f.kind === t.type)) &&
     (!f.user || f.user === t.user) &&
     (!f.group || f.group === t.group) &&
     (!f.stage ||
       f.stage === t.stage ||
       (f.stage === "issues" && t.issues.length > 0) ||
+      (f.stage === "gpu_queue" &&
+        !t.cpu_spot &&
+        ["WAITING", "PARTIAL"].includes(t.stage)) ||
       (f.stage === "queue" && ["WAITING", "PARTIAL"].includes(t.stage))) &&
     (!f.q ||
       [
         t.workload_name,
         t.resource_name,
+        taskKind(t),
+        t.type,
         t.workload_id,
         t.user,
         t.group,
@@ -64,7 +108,7 @@ const cols: ColumnDef<Task>[] = [
         </button>
         <small>
           {t.user}　/　{t.group}　·　
-          {t.type === "aid" ? "开发机" : t.type === "air" ? "部署" : "训练"}
+          {taskKind(t)}
         </small>
       </>
     ),
@@ -84,7 +128,17 @@ const cols: ColumnDef<Task>[] = [
     accessorKey: "total_gpu",
     cell: ({ row }) => (
       <>
-        <b>{row.original.total_gpu}</b> / {row.original.requested_gpu ?? "—"}
+        {row.original.cpu_spot ? (
+          <>
+            <b>{fmt(row.original.total_cpu, " 核")}</b>
+            <small>{fmt(row.original.total_memory_gib, " GiB")}</small>
+          </>
+        ) : (
+          <>
+            <b title="已分配 / 申请 GPU">{row.original.total_gpu}</b> /{" "}
+            {row.original.requested_gpu ?? "—"} 卡
+          </>
+        )}
       </>
     ),
   },
@@ -129,17 +183,17 @@ export function Tasks({
 }) {
   const [sorting, set] = useState<SortingState>([]);
   const own = d.users.find((u) => u.user === me);
-  const { user, group, stage, q } = f;
+  const { user, group, stage, kind, q } = f;
   const data = useMemo(
     () =>
       d.tasks
-        .filter((t) => matches(t, { user, group, stage, q }))
+        .filter((t) => matches(t, { user, group, stage, kind, q }))
         .sort(
           (a, b) =>
             (b.waiting_gpu ?? 0) - (a.waiting_gpu ?? 0) ||
             b.total_gpu - a.total_gpu,
         ),
-    [d, user, group, stage, q],
+    [d, user, group, stage, kind, q],
   );
   const table = useReactTable({
     data,
@@ -163,7 +217,7 @@ export function Tasks({
   const items = virtual.getVirtualItems();
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
-  }, [user, group, stage, q, sorting]);
+  }, [user, group, stage, kind, q, sorting]);
   const update = (x: Record<string, string>) => jump({ ...f, ...x }, true);
   const limits = items.length
     ? [items[0].index, items.at(-1)!.index + 1]
@@ -174,7 +228,10 @@ export function Tasks({
         <h2>
           任务列表{" "}
           <small>
-            {rows.length} 项 · {data.reduce((n, t) => n + t.total_gpu, 0)} 卡
+            {rows.length} 项 ·{" "}
+            {kind === "spot"
+              ? "CPU 闲时队列"
+              : data.reduce((n, t) => n + t.total_gpu, 0) + " 卡"}
           </small>
         </h2>
         <div className="seg">
@@ -190,7 +247,7 @@ export function Tasks({
               disabled={(i === 1 || i === 2) && !own}
               aria-pressed={
                 !![
-                  !user && !group && !stage,
+                  !user && !group && !stage && !kind && !q,
                   user && me === user,
                   group && own?.group === group,
                   stage === "queue",
@@ -221,6 +278,17 @@ export function Tasks({
           />
         </label>
         <select
+          aria-label="按类型筛选"
+          value={kind ?? ""}
+          onChange={(e) => update({ kind: e.target.value })}
+        >
+          <option value="">全部类型</option>
+          <option value="trainingJob">训练</option>
+          <option value="aid">全部开发机</option>
+          <option value="spot">闲时开发机</option>
+          <option value="air">推理部署</option>
+        </select>
+        <select
           aria-label="按组筛选"
           value={group ?? ""}
           onChange={(e) => update({ group: e.target.value, user: "" })}
@@ -250,9 +318,10 @@ export function Tasks({
             </option>
           ))}
           <option value="queue">全部排队</option>
+          <option value="gpu_queue">P 队列排队</option>
           <option value="issues">异常</option>
         </select>
-        {(q || user || group || stage) && (
+        {(q || user || group || stage || kind) && (
           <button
             className="plain"
             onClick={() => jump({ view: f.view ?? "" })}

@@ -12,7 +12,7 @@ export function Metrics({ d, jump }: Props) {
   const c = d.capacity,
     m = d.telemetry;
   const count = d.tasks.filter(
-    (t) => t.stage === "WAITING" || t.stage === "PARTIAL",
+    (t) => !t.cpu_spot && (t.stage === "WAITING" || t.stage === "PARTIAL"),
   ).length;
   return (
     <>
@@ -51,7 +51,7 @@ export function Metrics({ d, jump }: Props) {
           <small>分组用量与软配额</small>
         </button>
         <PoolMetric c={c} open={open} toggle={() => show((v) => !v)} />
-        <button onClick={() => jump({ view: "tasks", stage: "queue" })}>
+        <button onClick={() => jump({ view: "tasks", stage: "gpu_queue" })}>
           <span>
             <Hourglass />
             等待分配

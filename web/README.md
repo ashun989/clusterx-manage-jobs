@@ -17,6 +17,11 @@ The overview shows recent GPU assignments. Historical analysis includes 7-day,
 and the selected object's chart series. Subgroup history starts with v4.
 Task links use the UID of the current task. Logs are fetched only on request.
 
+The CPU spot tile counts running and waiting development instances separately.
+Select it to filter the task list. The running CPU and memory totals are
+requests. The task type filter also includes inference deployments and all
+development instances. Following a task and enabling mail are distinct states.
+
 The shared-pool tile shows unallocated GPUs on eligible nodes of the same
 machine type, physical card count and fully GPU-free nodes. Expand it to see
 the separate oversubscribed quota budget and the local queue limits. Only

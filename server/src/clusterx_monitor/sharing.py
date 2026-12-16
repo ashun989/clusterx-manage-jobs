@@ -1,11 +1,17 @@
 """Elastic soft targets are advisory. Only unmet demand from other groups counts."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from copy import deepcopy
 from datetime import datetime, timezone
 
 from .capacity import queue_headroom, wait_check
-from .rules import _alert, _telemetry_summary, _workload_limits, _set_finding_facets
+from .rules import (
+    _alert,
+    _finding,
+    _telemetry_summary,
+    _workload_limits,
+    _set_finding_facets,
+)
 
 
 def _describe_limit(finding):
@@ -49,6 +55,9 @@ def evaluate(raw, policy):
     def metrics(items):
         return _telemetry_summary(items, policy.low_utilization.gpu_power_limit_w)
 
+    dev_count = Counter(
+        r["user"] for r in rows if r["type"] == "aid" and r["stage"] == "RUNNING"
+    )
     for row in rows:
         user = row["user"]
         group = "unattributed" if user == "unknown" else members.get(user, "default")
@@ -61,6 +70,9 @@ def evaluate(raw, policy):
         row["policy_status"], row["policy_findings"] = "pending", []
         if row["stage"] in ("WAITING", "PARTIAL"):
             waiting.append(row)
+            if row.get("cpu_spot"):
+                _set_finding_facets(row)
+                continue
             if (
                 row["queue_age_seconds"] is None
                 or row["waiting_gpu"] is None
@@ -78,6 +90,23 @@ def evaluate(raw, policy):
                 row["policy_status"], row["policy_findings"] = _workload_limits(
                     row, policy, now
                 )
+                limit = policy.development.max_instances_per_user
+                if (
+                    row["type"] == "aid"
+                    and user != "unknown"
+                    and dev_count[user] > limit
+                ):
+                    row["policy_status"] = "violation"
+                    row["policy_findings"].append(
+                        _finding(
+                            "resource.development.instances_per_user",
+                            "resource-shape",
+                            "violation",
+                            f"该成员有 {dev_count[user]} 台运行中开发机，上限 {limit} 台",
+                            observed={"development_instances": dev_count[user]},
+                            limit={"max_instances_per_user": limit},
+                        )
+                    )
             else:
                 row["policy_status"] = row["stage"].lower()
         _set_finding_facets(row)
@@ -189,6 +218,8 @@ def evaluate(raw, policy):
         ),
     )
     for row in waiting:
+        if row.get("cpu_spot"):
+            continue
         row["wait_check"] = wait_check(row, snap["capacity"], complete=complete)
     snap["telemetry_status"] = (
         "unavailable"

@@ -160,6 +160,15 @@ export interface components {
             resource_name: string;
             /** Type */
             type: string;
+            /**
+             * Cpu Spot
+             * @default false
+             */
+            cpu_spot: boolean;
+            /** Total Cpu */
+            total_cpu?: number | null;
+            /** Total Memory Gib */
+            total_memory_gib?: number | null;
             /** User */
             user: string;
             /** Group */
@@ -201,10 +210,6 @@ export interface components {
             create_time?: string | null;
             /** Start Time */
             start_time?: string | null;
-            /** Total Cpu */
-            total_cpu?: number | null;
-            /** Total Memory Gib */
-            total_memory_gib?: number | null;
             /**
              * Runtime Estimated
              * @default false
@@ -384,6 +389,15 @@ export interface components {
             resource_name: string;
             /** Type */
             type: string;
+            /**
+             * Cpu Spot
+             * @default false
+             */
+            cpu_spot: boolean;
+            /** Total Cpu */
+            total_cpu?: number | null;
+            /** Total Memory Gib */
+            total_memory_gib?: number | null;
             /** User */
             user: string;
             /** Group */

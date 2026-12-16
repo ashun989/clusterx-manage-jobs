@@ -67,6 +67,9 @@ class Task(BaseModel):
     workload_name: str
     resource_name: str
     type: str
+    cpu_spot: bool = False
+    total_cpu: float | None = None
+    total_memory_gib: float | None = None
     user: str
     group: str
     stage: Literal["WAITING", "PARTIAL", "STARTING", "RUNNING", "TERMINATING"]
@@ -113,8 +116,6 @@ class Detail(Task):
     console_url: str | None = None
     create_time: str | None = None
     start_time: str | None = None
-    total_cpu: float | None = None
-    total_memory_gib: float | None = None
     runtime_estimated: bool = False
     historical_util: float | None = None
     window_hours: int | None = None

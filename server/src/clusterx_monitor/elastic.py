@@ -11,6 +11,7 @@ from uuid import uuid4
 from . import clusterx as sdk
 from .gateway import ClusterxGateway, GatewayTimeouts
 from .capacity import cluster_inventory, outstanding
+from .workspace import cpu_spot, lws_shapes
 
 
 def pages(fetch, field):
@@ -95,7 +96,7 @@ def placement(worker):
     return dict(node=node, host_ip=host, pod=worker["name"], phase=phase, **fields)
 
 
-def normalize(cluster, raw, kind, state, now, workers=()):
+def normalize(cluster, raw, kind, state, now, workers=(), *, spot=False):
     spec = raw.get("spec") or {}
     props = raw.get("current_properties") or raw.get("properties") or {}
     owner = raw.get("ownership") or props.get("ownership") or {}
@@ -113,11 +114,21 @@ def normalize(cluster, raw, kind, state, now, workers=()):
         (int(t.get("replicas", 1)), resource(t.get("resource_spec") or {}))
         for t in tasks
     ]
-    requested = (
-        sum(n * s["gpu"] for n, s in shapes)
-        if all(s["gpu"] is not None for _, s in shapes)
-        else None
-    )
+    if spot:
+        # The CPU-only flavor omits the accelerator count entirely.
+        spot_props = (
+            props.get("workload_properties") or raw["properties"]["workload_properties"]
+        )
+        shapes = [(1, dict(resource(spot_props["base_spec"]), gpu=0))]
+    elif kind == "air" and "lws" in spec:
+        shapes = lws_shapes(spec.get("lws") or {}, resource)
+
+    def requested_total(key):
+        if not shapes or any(s[key] is None for _, s in shapes):
+            return None
+        return sum(n * s[key] for n, s in shapes)
+
+    requested = requested_total("gpu")
     places = [p for w in workers if (p := placement(w))]
     if kind != "trainingJob" and state == "RUNNING" and requested is not None:
         # AID exposes the instance specification directly. AIR may expose only
@@ -128,7 +139,7 @@ def normalize(cluster, raw, kind, state, now, workers=()):
     else:
         allocated = sum(p["gpu"] for p in places)
     gap = max(0, requested - allocated) if requested is not None else None
-    waiting = state == "PENDING" and (gap is None or gap > 0)
+    waiting = state == "PENDING" and (spot or gap is None or gap > 0)
     stage = (
         ("PARTIAL" if allocated else "WAITING")
         if waiting
@@ -146,6 +157,7 @@ def normalize(cluster, raw, kind, state, now, workers=()):
         workload_id=uid,
         workload_uid=uid,
         type=kind,
+        cpu_spot=spot,
         resource_name=name,
         workload_name=raw.get("display_name") or name,
         user=str(owner.get("creator_name") or "unknown").strip().lower() or "unknown",
@@ -154,7 +166,8 @@ def normalize(cluster, raw, kind, state, now, workers=()):
         ),
         status=state,
         stage=stage,
-        priority=sdk._resource_priority(raw),
+        priority=sdk._resource_priority(raw)
+        or sdk._priority((props.get("workload_properties") or {}).get("priority")),
         create_time=created.isoformat() if created else None,
         resource_create_time=created.isoformat() if created else None,
         start_time=sdk._iso_time(status.get("start_time")),
@@ -174,12 +187,14 @@ def normalize(cluster, raw, kind, state, now, workers=()):
             else None
         ),
         waiting_cpu=outstanding(shapes, places, "cpu") if waiting else None,
-        waiting_memory_gib=outstanding(shapes, places, "memory_gib") if waiting else None,
-        total_cpu=shapes[0][1]["cpu"]
-        if kind == "aid" and state == "RUNNING"
+        waiting_memory_gib=outstanding(shapes, places, "memory_gib")
+        if waiting
+        else None,
+        total_cpu=requested_total("cpu")
+        if spot or (kind in ("aid", "air") and state == "RUNNING")
         else sdk._resource_total(places, "cpu"),
-        total_memory_gib=shapes[0][1]["memory_gib"]
-        if kind == "aid" and state == "RUNNING"
+        total_memory_gib=requested_total("memory_gib")
+        if spot or (kind in ("aid", "air") and state == "RUNNING")
         else sdk._resource_total(places, "memory_gib"),
         resource_basis="attributed" if places else "requested",
         placements=places,
@@ -267,7 +282,7 @@ class ElasticCollector:
                 if scoped(raw, qid, self.queue) is not True:
                     complete = False
                     continue
-                records[raw["uid"]] = (raw, "trainingJob", state)
+                records[raw["uid"]] = (raw, "trainingJob", state, False)
             # Only training workers expose the remaining placements during teardown.
             if state == "TERMINATING":
                 continue
@@ -284,13 +299,22 @@ class ElasticCollector:
                 complete &= ok
                 for raw in rows:
                     match = scoped(raw, qid, self.queue)
-                    if match is None or not raw.get("uid"):
+                    if (
+                        kind == "aid"
+                        and match is False
+                        and cpu_spot(raw, qid, client._get_base_path())
+                    ):
+                        if raw.get("uid"):
+                            records[raw["uid"]] = (raw, kind, state, True)
+                        else:
+                            warnings.append("闲时开发机缺少标识，本次统计可能不完整。")
+                    elif match is None or not raw.get("uid"):
                         complete = False
                     elif match:
-                        records[raw["uid"]] = (raw, kind, state)
+                        records[raw["uid"]] = (raw, kind, state, False)
 
         def assemble(entry):
-            raw, kind, state = entry
+            raw, kind, state, spot = entry
             workers = []
             if kind == "trainingJob":
 
@@ -305,7 +329,7 @@ class ElasticCollector:
                     )
 
                 workers = list(pages(fetch, "workers"))
-            return normalize(cluster, raw, kind, state, now, workers)
+            return normalize(cluster, raw, kind, state, now, workers, spot=spot)
 
         with ThreadPoolExecutor(max_workers=6) as pool:
             rows = [
@@ -319,12 +343,12 @@ class ElasticCollector:
             uid = row["workload_uid"]
             older = self.last_stages.get(uid)
             since = None
-            if row["status"]=="PENDING" and older:
-                since = now if older[0]!="PENDING" else older[1]
+            if row["status"] == "PENDING" and older:
+                since = now if older[0] != "PENDING" else older[1]
                 if since:
-                    row["queue_age_seconds"]=max(0,(now-since).total_seconds())
-                    row["queue_transition_time"]=since.isoformat()
-            current[uid] = (row["status"],since)
+                    row["queue_age_seconds"] = max(0, (now - since).total_seconds())
+                    row["queue_transition_time"] = since.isoformat()
+            current[uid] = (row["status"], since)
         by_id = {w["workload_uid"]: w for w in rows}
         assigned = sum(w["total_gpu"] for w in rows)
         if resources["DEVICE"]["allocated"] != assigned:
@@ -337,6 +361,7 @@ class ElasticCollector:
             or w["user"] == "unknown"
             or (w["status"] == "RUNNING" and w["requested_gpu"] > w["total_gpu"])
             for w in rows
+            if not w["cpu_spot"]
         ):
             complete = False
         if not complete:
@@ -359,7 +384,12 @@ class ElasticCollector:
                 observed[uid].add((host, pod))
         for w in rows:
             hosts = observed[w["workload_uid"]]
-            if w["type"] == "aid" and w["status"] == "RUNNING" and len(hosts) == 1:
+            if (
+                w["type"] == "aid"
+                and not w["cpu_spot"]
+                and w["status"] == "RUNNING"
+                and len(hosts) == 1
+            ):
                 host, pod = next(iter(hosts))
                 w["placements"] = [
                     dict(
@@ -412,7 +442,7 @@ class ElasticCollector:
                 )
             except Exception:
                 pool = None
-        self.last_stages=current
+        self.last_stages = current
         return dict(
             schema_version=3,
             queue_mode="elastic",

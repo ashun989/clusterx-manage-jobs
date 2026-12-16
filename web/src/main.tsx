@@ -6,7 +6,7 @@ import { SubscriptionsProvider, useSubscriptions } from "./Subscriptions";
 import { useMonitorData } from "./useMonitorData";
 import { Account, Members } from "./features/Members";
 import { Metrics, Overview } from "./features/Overview";
-import { Tasks } from "./features/Tasks";
+import { Tasks, SpotSummary } from "./features/Tasks";
 import { type Jump, warning, demo } from "./types";
 import { DeveloperContact, ReleaseNotes } from "./features/BoardInfo";
 import "./styles.css";
@@ -175,6 +175,7 @@ function Board() {
             {page === "overview" && (
               <>
                 <Metrics d={d} jump={jump} />
+                <SpotSummary d={d} jump={jump} />
                 <Account
                   d={d}
                   {...props}

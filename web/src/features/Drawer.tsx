@@ -14,7 +14,7 @@ import {
   duration,
 } from "../types";
 import { WaitPanel } from "./Pool";
-import { Stage } from "./Tasks";
+import { Stage, taskKind } from "./Tasks";
 
 function Copy({ value, label }: { value: string; label: string }) {
   const [text, set] = useState("");
@@ -182,7 +182,7 @@ export function Drawer({
             <h2>{t.workload_name}</h2>
             <div className="flex">
               <Stage stage={t.stage} />
-              {t.user} · {t.group}
+              {t.user} · {t.group} · {taskKind(t)}
               {subs.enabled && <FollowActions workload={t} />}
             </div>
             <div className="tools">
@@ -196,7 +196,12 @@ export function Drawer({
               )}
             </div>
             <div className="seg">
-              {["概览", "GPU 指标", "实例", "日志", "事件"].map((n) => (
+              {(t.cpu_spot
+                ? ["概览", "事件"]
+                : t.type === "trainingJob"
+                  ? ["概览", "GPU 指标", "实例", "日志", "事件"]
+                  : ["概览", "GPU 指标", "实例", "事件"]
+              ).map((n) => (
                 <button
                   key={n}
                   aria-pressed={tab === n}
@@ -208,12 +213,25 @@ export function Drawer({
             </div>
             {tab === "概览" && (
               <>
+                {t.cpu_spot && (
+                  <p>CPU 闲时队列 · 资源申请单独统计，不占 P 队列配额。</p>
+                )}
+                {t.type === "air" && (
+                  <p>推理部署按服务规格和副本数估算，实际分配以平台为准。</p>
+                )}
                 <WaitPanel check={t.wait_check} />
                 <dl>
                   {Object.entries({
-                    "分配 / 申请":
-                      t.total_gpu + " / " + (t.requested_gpu ?? "—") + " 卡",
-                    待分配: fmt(t.waiting_gpu, " 卡"),
+                    ...(t.cpu_spot
+                      ? {}
+                      : {
+                          "分配 / 申请":
+                            t.total_gpu +
+                            " / " +
+                            (t.requested_gpu ?? "—") +
+                            " 卡",
+                          待分配: fmt(t.waiting_gpu, " 卡"),
+                        }),
                     优先级: t.priority,
                     创建时间: t.create_time && when(t.create_time),
                     启动时间: t.start_time && when(t.start_time),
@@ -223,12 +241,16 @@ export function Drawer({
                     排队时长: duration(t.queue_age_seconds),
                     CPU: fmt(t.total_cpu, " 核"),
                     内存: fmt(t.total_memory_gib, " GiB"),
-                    平均算力: pct(t.telemetry.gpu_compute_util_avg_pct),
-                    平均显存: pct(t.telemetry.gpu_memory_util_avg_pct),
-                    平均单卡功耗: fmt(t.telemetry.gpu_power_avg_w, " W"),
-                    ["近 " + (t.window_hours ?? 24) + "h 算力"]: pct(
-                      t.historical_util,
-                    ),
+                    ...(t.cpu_spot
+                      ? {}
+                      : {
+                          平均算力: pct(t.telemetry.gpu_compute_util_avg_pct),
+                          平均显存: pct(t.telemetry.gpu_memory_util_avg_pct),
+                          平均单卡功耗: fmt(t.telemetry.gpu_power_avg_w, " W"),
+                          ["近 " + (t.window_hours ?? 24) + "h 算力"]: pct(
+                            t.historical_util,
+                          ),
+                        }),
                   }).map(([k, v]) => (
                     <div key={k}>
                       <dt>{k}</dt>

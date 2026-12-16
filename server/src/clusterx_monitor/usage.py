@@ -61,10 +61,17 @@ def sample(snapshot):
     jobs = snapshot["workloads"] + snapshot["pending_workloads"]
     waits: dict[tuple[str, str], list[float]] = {}
     for job in snapshot["pending_workloads"]:
+        if job.get("cpu_spot"):
+            continue
         age = job.get("queue_age_seconds")
         if age is not None:
             for key in (("queue", ""), ("group", job["group"]), ("user", job["user"])):
                 waits.setdefault(key, []).append(age)
+    spots = {}
+    for job in jobs:
+        if job.get("cpu_spot"):
+            for key in (("queue", ""), ("group", job["group"]), ("user", job["user"])):
+                spots[key] = spots.get(key, 0) + 1
     complete = snapshot["pending_complete"]
     rows = []
 
@@ -80,7 +87,7 @@ def sample(snapshot):
                 tel.get("compute_reported_gpu_count", 0),
                 tel.get("gpu_power_total_w"),
                 max(waits.get((scope, name), []), default=None),
-                item.get("workload_count", len(jobs)),
+                item.get("workload_count", len(jobs)) - spots.get((scope, name), 0),
             )
         )
 

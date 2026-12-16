@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Bell, BellRing, Star } from "lucide-react";
 import { api, ApiError, monitorApiUrl } from "./api";
 import type { Workload } from "./types";
 import { useDialogFocus } from "./useDialogFocus";
 
 const root = "/subscriptions";
 const refreshKey = "clusterx-monitor:pt-email-changed";
-type Target = { kind: string; uid: string; name: string };
+type Target = { kind: string; uid: string; name: string; cpuOnly?: boolean };
 type Preferences = { events: string[]; queue_minutes: number };
 type Followed = Target & Preferences & { deliveries?:{rule:string,state:string,updated:number}[]; state: string | null; occurred_at: number | null };
 type Session = { email_masked: string | null; csrf: string | null; follow_error?: string | null };
@@ -19,7 +20,7 @@ const states: Record<string, string> = { PENDING: "排队中", RUNNING: "运行�
 
 export function followTarget(workload: Workload): Target | undefined {
   return workload.workload_uid && ["trainingJob", "aid", "air"].includes(workload.type)
-    ? { kind: workload.type, uid: workload.workload_uid, name: workload.workload_name }
+    ? { kind: workload.type, uid: workload.workload_uid, name: workload.workload_name, cpuOnly: workload.cpu_spot }
     : undefined;
 }
 
@@ -221,7 +222,11 @@ export function SubscriptionsProvider({ children }: { children: ReactNode }) {
       setPanel(panel?.view === "summary" || panel?.view === "settings" ? panel : { view: "list" });
       setFeedback(current.follow_error || (target ? `已关注 ${target.name}` : "邮箱已登录。"));
       const rows = await request<Followed[]>(root);
-      setFollowing(new Map(rows.map(item => [key(item), item])));
+      const saved = new Map(rows.map(item => [key(item), item]));
+      setFollowing(saved);
+      if (panel?.view === "settings" && panel.target) {
+        setPrefs(saved.get(key(panel.target)) ?? defaults(panel.target));
+      }
     });
   }
 
@@ -276,20 +281,20 @@ export function SubscriptionsProvider({ children }: { children: ReactNode }) {
             : <form onSubmit={verify}><label>邮箱验证码<input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} onChange={event => setCode(event.target.value)} /></label><div className="subscription-actions"><button disabled={busy}>{panel.view === "follow" ? "验证并关注" : "验证邮箱"}</button><button type="button" disabled={busy} onClick={() => { setChallenge(""); setCode(""); setFeedback(""); setError(""); }}>重新填写邮箱</button></div></form>}
         </> : panel.view === "settings" && prefs && panel.target ? <>
           <p><b>{panel.target.name}</b></p>
-          {panel.target.kind !== "trainingJob" && <p className="muted">失败提醒暂不可用。仍可关注任务并选择下列提醒。</p>}
+          {panel.target.kind !== "trainingJob" && <p className="muted">可单独关注任务。勾选事件并保存后才会发送邮件。</p>}
           <form onSubmit={saveSettings}>
             {panel.target.kind === "trainingJob" && <div className="subscription-actions">
               <button type="button" onClick={() => setPrefs({ ...prefs, events: ["job.failed"] })}>仅失败</button>
               <button type="button" onClick={() => setPrefs({ ...prefs, events: ["job.started", "job.failed", "job.completed"] })}>开跑、失败、完成</button>
             </div>}
-            <fieldset><legend>发送邮件的事件</legend>{caps?.events.filter(rule => rule.kinds.includes(panel.target!.kind)).map(rule =>
+            <fieldset><legend>发送邮件的事件</legend>{caps?.events.filter(rule => rule.kinds.includes(panel.target!.kind) && (!panel.target!.cpuOnly || rule.code === "policy.resources" || prefs.events.includes(rule.code))).map(rule =>
               <label className="subscription-checkbox" key={rule.code}><input type="checkbox" checked={prefs.events.includes(rule.code)} disabled={!rule.configured && !prefs.events.includes(rule.code)}
                 onChange={event => setPrefs({ ...prefs, events: event.target.checked ? [...prefs.events, rule.code] : prefs.events.filter(code => code !== rule.code) })} />
                 {rule.label}{!rule.configured && <small>平台规则未启用</small>}</label>)}</fieldset>
             {prefs.events.includes("policy.resources") && <p className="muted">资源超限按状态变化提醒。首次观测已超限或持续超限时不重复发信，恢复后再次超限会提醒。</p>}
             {prefs.events.includes("queue.wait") && <label>排队时长<select value={prefs.queue_minutes} onChange={event => setPrefs({ ...prefs, queue_minutes: Number(event.target.value) })}>
               {caps?.queue_minutes.map(minutes => <option key={minutes} value={minutes}>{minutes} 分钟</option>)}</select></label>}
-            <button disabled={busy}>保存提醒设置</button>
+            <button disabled={busy}>{item ? "保存提醒设置" : "关注并保存提醒设置"}</button>
           </form>
         </> : panel.view === "summary" ? item ? <>
           <h3>{item.name}</h3><p>{states[item.state ?? ""] ?? "状态未知"} {item.occurred_at ? new Date(item.occurred_at * 1000).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai" }) + "（北京时间）" : ""}</p>
@@ -316,17 +321,26 @@ export function FollowActions({ workload }: { workload: Workload }) {
   if (!enabled) return null;
   const target = followTarget(workload);
   if (!target) return <small className="muted">任务 UID 暂不可用</small>;
-  const followed = following.has(key(target));
-  return <span className="workload-follow-actions" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-    <button type="button" className="icon-button" aria-label={`${followed ? "取消关注" : "关注"} ${target.name}`}
-      title={followed ? "已关注，点击取消" : "关注任务"} aria-pressed={followed} disabled={!ready || busy} onClick={() => toggle(target)}>
-      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3-4.6-4.5 6.3-.9L12 3Z" /></svg>
-    </button>
-    <button type="button" className="icon-button" aria-label={`提醒设置 ${target.name}`} title="提醒设置"
-      disabled={!ready || busy} onClick={() => open({ view: "settings", target })}>
-      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-2.5 7.5-2.5 9h17C20.5 15.5 18 15 18 8ZM10 20a2 2 0 0 0 4 0" /></svg>
-    </button>
-  </span>;
+  const item = following.get(key(target));
+  const followed = Boolean(item);
+  const alerts = Boolean(item?.events.length);
+  const Icon = alerts ? BellRing : Bell;
+  return (
+    <span className="workload-follow-actions" onClick={event => event.stopPropagation()}>
+      <button type="button" aria-label={`${followed ? "取消关注" : "关注"} ${target.name}`}
+        title={followed ? "点击取消关注及邮件通知" : "关注任务"}
+        aria-pressed={followed} disabled={!ready || busy} onClick={() => toggle(target)}>
+        <Star aria-hidden="true" size={16} fill={followed ? "currentColor" : "none"} />
+        {followed ? "已关注" : "关注"}
+      </button>
+      <button type="button" aria-label={`通知设置 ${target.name}`} aria-haspopup="dialog"
+        title={alerts ? "已开启邮件通知，点击修改" : "设置邮件通知"}
+        data-active={alerts} disabled={!ready || busy} onClick={() => open({ view: "settings", target })}>
+        <Icon aria-hidden="true" size={16} />
+        {alerts ? "通知已开" : "通知设置"}
+      </button>
+    </span>
+  );
 }
 
 export function isFollowed(following: Map<string, Followed>, workload: Workload) {
