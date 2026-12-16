@@ -196,7 +196,7 @@ function Board() {
                 <Supply d={d} jump={jump} stale={q.stale} />
                 <Metrics d={d} jump={jump} />
                 <Account d={d} {...props} choose={choose} />
-                <Overview d={d} jump={jump} dark={dark} />
+                <Overview d={d} jump={jump} dark={dark} stale={q.stale} />
               </>
             )}
             {page === "tasks" && (

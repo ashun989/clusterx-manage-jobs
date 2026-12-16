@@ -5,6 +5,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { useMemo, useState } from "react";
+import { SharingRow } from "./SharingRow";
 import type { Dashboard, Jump } from "../types";
 
 type Alert = Dashboard["alerts"][number];
@@ -16,12 +17,14 @@ type Row = {
   messages: Set<string>;
   labels: Set<string>;
   priority: number;
+  sharing?: Alert["sharing"];
 };
 
 function category(a: Alert): [number, string] {
   if (a.code?.startsWith("resource.")) return [0, "资源超限"];
   if (a.code?.startsWith("runtime.")) return [1, "运行超时"];
   if (a.code === "utilization.low_gpu_activity") return [2, "低利用率"];
+  if (a.code === "sharing.bottleneck") return [3, "资源瓶颈"];
   if (a.code === "sharing.coordinate") return [3, "分组协调"];
   return a.severity === "error" || a.severity === "critical"
     ? [1, "异常"]
@@ -43,10 +46,11 @@ function describe(a: Alert) {
   return a.message;
 }
 
-function groupAlerts(d: Dashboard) {
+function groupAlerts(d: Dashboard, stale: boolean) {
   const tasks = new Map(d.tasks.map((t) => [t.workload_id, t]));
   const rows = new Map<string, Row>();
   for (const a of d.alerts) {
+    if (a.sharing && (stale || !d.pending_complete)) continue;
     const key = JSON.stringify([a.subject_type, a.subject]);
     const task =
       a.subject_type === "workload" ? tasks.get(a.subject) : undefined;
@@ -55,6 +59,7 @@ function groupAlerts(d: Dashboard) {
       const group = a.subject_type === "group";
       row = {
         key,
+        sharing: a.sharing,
         name: task?.workload_name ?? (group ? a.subject + " 组" : a.subject),
         owner: task?.user,
         target: task
@@ -79,8 +84,16 @@ function groupAlerts(d: Dashboard) {
 }
 
 const pageSize = 3;
-export function Attention({ d, jump }: { d: Dashboard; jump: Jump }) {
-  const rows = useMemo(() => groupAlerts(d), [d]);
+export function Attention({
+  d,
+  jump,
+  stale = false,
+}: {
+  d: Dashboard;
+  jump: Jump;
+  stale?: boolean;
+}) {
+  const rows = useMemo(() => groupAlerts(d, stale), [d, stale]);
   const [index, change] = useState(0);
   const [folded, fold] = useState(false);
   if (!rows.length) return null;
@@ -125,6 +138,16 @@ export function Attention({ d, jump }: { d: Dashboard; jump: Jump }) {
         {rows.slice(page * pageSize, (page + 1) * pageSize).map((row) => {
           const { target } = row;
           const message = [...row.messages].join("；");
+          if (row.sharing)
+            return (
+              <SharingRow
+                key={row.key}
+                d={d}
+                event={row.sharing}
+                message={message}
+                jump={jump}
+              />
+            );
           const name = [row.name, row.owner].filter(Boolean).join(" · ");
           const body = (
             <>

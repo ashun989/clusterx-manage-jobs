@@ -29,6 +29,102 @@ def _describe_limit(finding):
     return finding["message"]
 
 
+def _physical_limit(check):
+    """Do not ask a group to return quota for work that cannot fit the pool."""
+    state = check["state"]
+    if state == "both":
+        return "共享池 GPU 和队列余量均不足"
+    if state == "pool":
+        return "共享池 GPU 不足"
+    if state == "fragmented":
+        return "节点碎片，满足卡数的节点不足"
+    if state == "host_resources":
+        return "单机 CPU 或内存不足"
+    # wait_check prioritizes a queue shortage over an additional host shortage.
+    if any(
+        c["resource"] in {"whole_nodes", "matching_nodes"} and c["shortfall"]
+        for c in check["comparisons"]
+    ):
+        return "队列余量和匹配规格的节点均不足"
+    return None
+
+
+def _sharing_events(snap, eligible, min_jobs):
+    if not snap["pending_complete"]:
+        return
+    groups = snap["groups"]
+    over_target = sorted(
+        (g for g in groups if g["extra_gpu"]),
+        key=lambda g: (-g["extra_gpu"], g["group"]),
+    )
+    # An ordinary wait can justify coordination. Count it before physical
+    # bottlenecks so the two rows never claim the same group headroom.
+    buckets = (defaultdict(list), defaultdict(list))
+    remaining = {
+        g["group"]: max(0, g["gpu_quota"] - g["allocated_gpu"])
+        for g in groups
+        if g["gpu_quota"] is not None
+    }
+    for task in eligible:
+        name = task["group"]
+        check = task["wait_check"]
+        if not remaining.get(name) or check["state"] == "unknown":
+            continue
+        reason = _physical_limit(check)
+        if not reason and any(c["shortfall"] is None for c in check["comparisons"]):
+            # A queue shortage alone cannot rule out missing placement data.
+            continue
+        buckets[1 if reason else 0][name].append((task, reason))
+    for blocked, bucket in enumerate(buckets):
+        if not blocked and not over_target:
+            continue
+        demands = []
+        jobs = 0
+        for name, items in bucket.items():
+            count = min(remaining[name], sum(t["waiting_gpu"] for t, _ in items))
+            if not count:
+                continue
+            jobs += len(items)
+            demands.append(
+                dict(
+                    group=name,
+                    waiting_gpu=count,
+                    longest_seconds=max(t["queue_age_seconds"] for t, _ in items),
+                    reasons=sorted({reason for _, reason in items if reason}),
+                )
+            )
+        if not demands or jobs < min_jobs:
+            continue
+        demands.sort(key=lambda r: (-r["longest_seconds"], r["group"]))
+        for row in demands:
+            remaining[row["group"]] -= row["waiting_gpu"]
+        total = sum(r["waiting_gpu"] for r in demands)
+        names = [r["group"] for r in demands]
+        if blocked:
+            code = "sharing.bottleneck"
+            reasons = sorted({reason for r in demands for reason in r["reasons"]})
+            message = f"{len(names)} 个组配额内等待 {total} 卡 · " + "、".join(reasons)
+            shared = []
+        else:
+            code = "sharing.coordinate"
+            shared = [g["group"] for g in over_target]
+            excess = sum(g["extra_gpu"] for g in over_target)
+            message = f"{len(names)} 个组配额内等待 {total} 卡 · {len(shared)} 个组正在共享 {excess} 卡"
+            for g in over_target:
+                g.update(status="coordinate", coordinate_with=names)
+        notice = _alert(
+            "info" if blocked else "warning",
+            "sharing",
+            code,
+            message,
+            code=code,
+            category="quota",
+            subject_type="queue",
+        )
+        notice["sharing"] = dict(demand=demands, excess_groups=shared)
+        snap["alerts"].append(notice)
+
+
 def evaluate(raw, policy):
     snap = deepcopy(raw)
     gpu = snap["resources"]["DEVICE"]
@@ -155,38 +251,20 @@ def evaluate(raw, policy):
         totals = summary(items)
         target = targets.get(name)
         excess = max(0, totals["allocated_gpu"] - target) if target is not None else 0
-        others = [w for w in eligible if w["group"] != name]
-        coordinate = excess > 0 and pressure(others)["state"] == "active"
         status = (
             "unknown"
             if not complete or name == "unattributed"
-            else "coordinate"
-            if coordinate
             else "burst"
             if excess
             else "compliant"
         )
-        demand = sorted({w["group"] for w in others}) if coordinate else []
-        if coordinate:
-            message = f"{name} 组超出软配额 {excess} 卡，{'、'.join(demand)} 组有任务等待资源，请协商共享。"
-            alerts.append(
-                _alert(
-                    "warning",
-                    "sharing",
-                    name,
-                    message,
-                    code="sharing.coordinate",
-                    category="quota",
-                    subject_type="group",
-                )
-            )
         groups.append(
             dict(
                 group=name,
                 gpu_quota=target,
                 extra_gpu=excess,
                 status=status,
-                coordinate_with=demand,
+                coordinate_with=[],
                 members=sorted(roster[name]),
                 pending_pressure=pressure([w for w in eligible if w["group"] == name]),
                 **totals,
@@ -235,6 +313,7 @@ def evaluate(raw, policy):
             complete=complete,
             plans=snap["planning"]["tiers"] if row["type"] == "trainingJob" else (),
         )
+    _sharing_events(snap, eligible, threshold.min_jobs)
     snap["telemetry_status"] = (
         "unavailable"
         if not snap["telemetry_available"]

@@ -69,6 +69,16 @@ POLICY = PolicyConfig(
 )
 
 
+def sharing_raw():
+    d = raw()
+    d["resources"].update(
+        CPU=dict(unit="core", total=448, allocated=224, unallocated=224),
+        MEMORY=dict(unit="GiB", total=3840, allocated=1920, unallocated=1920),
+    )
+    d["shared_pool"] = dict(remaining_gpu=32, whole_nodes=4, gpu_per_node=8)
+    return d
+
+
 class ElasticTests(unittest.TestCase):
     def test_roster_includes_idle_members_without_changing_accounting(self):
         policy = PolicyConfig(
@@ -104,8 +114,111 @@ class ElasticTests(unittest.TestCase):
         self.assertEqual([u["user"] for u in result["users"]], ["a", "b"])
         self.assertTrue(all(u["workload_count"] == 0 for u in result["users"]))
 
+    def test_coordinated_demand_is_capped_once_sorted_and_scoped(self):
+        r = sharing_raw()
+        r["resources"]["DEVICE"] = dict(total=64, allocated=48, unallocated=16)
+
+        def add(uid, owner, replicas, allocated, minutes):
+            w = normalize(
+                Mock(cfg={}),
+                job(uid, owner, replicas),
+                "trainingJob",
+                "PENDING" if allocated < replicas else "RUNNING",
+                NOW,
+                workers(allocated),
+            )
+            w["queue_age_seconds"] = minutes * 60
+            r["workloads"].append(w)
+
+        add("part", "b", 2, 1, 22)
+        add("big", "c", 3, 3, 0)
+        add("old", "d", 1, 0, 31)
+        add("small", "d", 1, 0, 9)
+        add("over", "c", 1, 0, 50)
+        p = PolicyConfig(
+            groups={
+                **POLICY.groups,
+                "gamma": dict(gpu_quota=8, members=["c"]),
+                "delta": dict(gpu_quota=16, members=["d"]),
+            }
+        )
+        s = evaluate(r, p)
+        notices = [a for a in s["alerts"] if a["kind"] == "sharing"]
+        self.assertEqual(len(notices), 1)
+        event = notices[0]["sharing"]
+        self.assertEqual(event["excess_groups"], ["gamma", "alpha"])
+        self.assertEqual(
+            [
+                (v["group"], v["waiting_gpu"], v["longest_seconds"])
+                for v in event["demand"]
+            ],
+            [("delta", 8, 1860), ("beta", 8, 1320)],
+        )
+        self.assertIn("16 卡", notices[0]["message"])
+        self.assertIn("24 卡", notices[0]["message"])
+        self.assertEqual(s["groups"][0]["coordinate_with"], ["delta", "beta"])
+        r["workloads"] = [t for t in r["workloads"] if t["user"] not in {"b", "d"}]
+        self.assertFalse(any(a["kind"] == "sharing" for a in evaluate(r, p)["alerts"]))
+
+    def test_physical_shortage_is_not_a_return_request(self):
+        for free, whole, reason in [(6, 0, "共享池 GPU"), (22, 1, "节点碎片")]:
+            r = sharing_raw()
+            r["shared_pool"].update(remaining_gpu=free, whole_nodes=whole)
+            s = evaluate(r, POLICY)
+            (a,) = s["alerts"]
+            self.assertEqual(a["code"], "sharing.bottleneck")
+            self.assertIn(reason, a["message"])
+            self.assertEqual(a["sharing"]["excess_groups"], [])
+            self.assertEqual(s["groups"][0]["status"], "burst")
+
+    def test_mixed_limits_share_one_remaining_budget(self):
+        r = sharing_raw()
+        r["shared_pool"].update(remaining_gpu=8, whole_nodes=1)
+        r["workloads"].append(
+            normalize(Mock(cfg={}), job("third", "b", 1), "trainingJob", "PENDING", NOW)
+        )
+        alerts = evaluate(r, POLICY)["alerts"]
+        self.assertEqual(
+            [a["code"] for a in alerts], ["sharing.coordinate", "sharing.bottleneck"]
+        )
+        self.assertEqual(
+            [a["sharing"]["demand"][0]["waiting_gpu"] for a in alerts], [8, 8]
+        )
+
+    def test_no_pressure_when_room_is_zero_or_evidence_is_incomplete(self):
+        for target in (0, None):
+            p = PolicyConfig(
+                groups={**POLICY.groups, "beta": dict(gpu_quota=target, members=["b"])}
+            )
+            self.assertFalse(evaluate(sharing_raw(), p)["alerts"])
+        r = sharing_raw()
+        r["pending_complete"] = False
+        self.assertFalse(evaluate(r, POLICY)["alerts"])
+        r = sharing_raw()
+        r["workloads"][1]["queue_age_seconds"] = 600
+        self.assertEqual(len(evaluate(r, POLICY)["alerts"]), 1)
+        r["workloads"][1]["queue_age_seconds"] = 599
+        self.assertFalse(evaluate(r, POLICY)["alerts"])
+        self.assertFalse(evaluate(raw(), POLICY)["alerts"])
+        r = sharing_raw()
+        del r["shared_pool"]
+        r["resources"]["DEVICE"]["unallocated"] = 0
+        self.assertFalse(evaluate(r, POLICY)["alerts"])
+        r = sharing_raw()
+        r["workloads"][0]["user"] = "b"
+        self.assertFalse(evaluate(r, POLICY)["alerts"])
+        r = sharing_raw()
+        limit = POLICY.model_copy(
+            update={
+                "pending_pressure": POLICY.pending_pressure.model_copy(
+                    update={"min_jobs": 2}
+                )
+            }
+        )
+        self.assertFalse(evaluate(r, limit)["alerts"])
+
     def test_other_group_pressure_is_advisory(self):
-        s = evaluate(raw(), POLICY)
+        s = evaluate(sharing_raw(), POLICY)
         self.assertEqual(s["groups"][0]["status"], "coordinate")
         self.assertEqual(s["groups"][0]["coordinate_with"], ["beta"])
         self.assertEqual(s["groups"][-1]["gpu_quota"], 8)
@@ -116,7 +229,7 @@ class ElasticTests(unittest.TestCase):
 
     def test_same_group_or_short_wait(self):
         for field, value in [("user", "a"), ("queue_age_seconds", 599)]:
-            r = raw()
+            r = sharing_raw()
             r["workloads"][1][field] = value
             self.assertEqual(evaluate(r, POLICY)["groups"][0]["status"], "burst")
 

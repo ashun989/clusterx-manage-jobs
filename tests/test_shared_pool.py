@@ -69,7 +69,10 @@ class PoolTest(unittest.TestCase):
         result = evaluate(snapshot(**kwargs), POLICY)
         task = result["pending_workloads"][0]
         self.assertFalse(task["policy_findings"])
-        self.assertFalse(result["alerts"])
+        expected = (
+            ["sharing.bottleneck"] if task["wait_check"]["state"] in {"pool", "both"} else []
+        )
+        self.assertEqual([a["code"] for a in result["alerts"]], expected)
         return task["wait_check"]
 
     def test_local_vs_pool_is_per_task(self):

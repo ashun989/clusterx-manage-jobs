@@ -18,7 +18,7 @@ Set `CLUSTERX_MONITOR_URL` to the team's service origin. Pass `--endpoint` befor
 
 Each live view reads a cached snapshot. Exit status `0` means success, `2` invalid input, `3` service unavailable, `4` a requested failure condition, and `130` interruption. Check freshness and each queue's completeness. Treat unknown balances as unknown. Resources without clear ownership are never claimed as releasable.
 
-Report the group soft target, current allocation and excess separately. The default group's remainder is already included in `groups`. The soft targets may exceed the queue total. `sharing.coordinate` means sustained unmet demand elsewhere warrants coordination. It is advisory.
+Report the group soft target, current allocation and excess separately. The default group's remainder is already included in `groups`. The soft targets may exceed the queue total. `sharing.coordinate` is one queue-wide advisory. Count only eligible outstanding GPUs up to each group's unused soft target. Use `sharing.demand` and `sharing.excess_groups` for details. A separate `sharing.bottleneck` identifies physical shortages. Neither event assigns responsibility or sends email.
 
 CPU spot machines do not consume P GPU quota. To estimate how many more machines a person could request, compare the queue's `fits` with their remaining instance allowance across both queues. Use the lower value and identify the limiting factor. The `me` result exposes it as `development.additional_standard_machines`. If data is incomplete, report the known bounds only.
 

@@ -65,9 +65,12 @@ export function Metrics({ d, jump }: Props) {
             </span>
             <h2>P 弹性队列</h2>
             {!!d.training_tiers?.length && (
-              <button className="tier-toggle" aria-expanded={tierOpen}
+              <button
+                className="tier-toggle"
+                aria-expanded={tierOpen}
                 aria-controls={tierOpen ? "training-tiers" : undefined}
-                onClick={() => setTierOpen((value) => !value)}>
+                onClick={() => setTierOpen((value) => !value)}
+              >
                 训练规格 <ChevronRight size={14} />
               </button>
             )}
@@ -170,7 +173,12 @@ export function Metrics({ d, jump }: Props) {
     </>
   );
 }
-export function Overview({ d, jump, dark }: Props & { dark: boolean }) {
+export function Overview({
+  d,
+  jump,
+  dark,
+  stale,
+}: Props & { dark: boolean; stale: boolean }) {
   const [h, set] = useState(6);
   const cache = useQueryClient();
   type Trend = {
@@ -314,7 +322,7 @@ export function Overview({ d, jump, dark }: Props & { dark: boolean }) {
           ))}
         </section>
       </div>
-      <Attention d={d} jump={jump} />
+      <Attention d={d} jump={jump} stale={stale} />
     </>
   );
 }

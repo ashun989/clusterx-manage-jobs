@@ -121,6 +121,20 @@ class ClientTest(TestCase):
             self.assertEqual(status, expected)
         return json.loads(out.getvalue()) if out.getvalue() else None
 
+    def test_sharing_alert_scopes(self):
+        a = dict(
+            subject="sharing.coordinate",
+            subject_type="queue",
+            sharing=dict(excess_groups=["team"], demand=[dict(group="waiting")]),
+        )
+        self.board["alerts"] = [a]
+        self.assertEqual(pt.alerts(self.board, "idle"), [a])
+        self.assertEqual(pt.alerts(self.board, group="waiting"), [a])
+        self.assertEqual(pt.alerts(self.board, group="unrelated"), [])
+        self.assertEqual(pt.alerts(self.board, user="unknown"), [])
+        self.board["freshness"] = {"stale": True}
+        self.assertEqual(pt.alerts(self.board), [])
+
     def test_planning(self):
         self.assertEqual(self.run_cli("capacity")["standard_gpu"], 21)
         spec = ["--nodes", "2", "--gpus-per-node", "4"]

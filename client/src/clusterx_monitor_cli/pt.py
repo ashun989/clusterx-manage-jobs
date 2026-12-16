@@ -88,6 +88,20 @@ def alerts(board, user=None, group=None):
     rows = []
     for a in board["alerts"]:
         subject = a["subject"]
+        if event := a.get("sharing"):
+            if board.get("freshness", {}).get("stale"):
+                continue
+            involved = set(event["excess_groups"]) | {
+                d["group"] for d in event["demand"]
+            }
+            if user and members.get(user) not in involved:
+                continue
+            if group and (
+                group not in involved or (user and members.get(user) != group)
+            ):
+                continue
+            rows.append(a)
+            continue
         if a["subject_type"] == "group":
             if user and members.get(user) != subject:
                 continue

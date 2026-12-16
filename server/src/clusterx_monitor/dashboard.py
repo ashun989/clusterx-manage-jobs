@@ -58,7 +58,20 @@ class Capacity(BaseModel):
     remaining_memory_gib: float | None = None
 
 
+class GroupDemand(BaseModel):
+    group: str
+    waiting_gpu: int
+    longest_seconds: float
+    reasons: list[str]
+
+
+class SharingEvent(BaseModel):
+    demand: list[GroupDemand]
+    excess_groups: list[str]
+
+
 class Alert(BaseModel):
+    sharing: SharingEvent | None = None
     severity: str
     subject: str
     subject_type: str | None = None

@@ -163,6 +163,7 @@ export interface components {
     schemas: {
         /** Alert */
         Alert: {
+            sharing?: components["schemas"]["SharingEvent"] | null;
             /** Severity */
             severity: string;
             /** Subject */
@@ -415,6 +416,17 @@ export interface components {
             coordinate_with: string[];
             telemetry: components["schemas"]["Meter"];
         };
+        /** GroupDemand */
+        GroupDemand: {
+            /** Group */
+            group: string;
+            /** Waiting Gpu */
+            waiting_gpu: number;
+            /** Longest Seconds */
+            longest_seconds: number;
+            /** Reasons */
+            reasons: string[];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -651,6 +663,13 @@ export interface components {
             mean_wait: number | null;
             /** Partial Samples */
             partial_samples: number;
+        };
+        /** SharingEvent */
+        SharingEvent: {
+            /** Demand */
+            demand: components["schemas"]["GroupDemand"][];
+            /** Excess Groups */
+            excess_groups: string[];
         };
         /** Summary */
         Summary: {

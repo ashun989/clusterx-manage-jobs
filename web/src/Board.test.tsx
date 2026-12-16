@@ -340,3 +340,52 @@ it("links current supply to the planner and clearly marks stale samples", () => 
   rerender(<Supply d={d} jump={jump} stale />);
   expect(screen.getByText("等待可靠采样")).toBeInTheDocument();
 });
+
+it("counts a queue event once, expands both sides, and hides stale events", () => {
+  const jump = vi.fn();
+  const event = {
+    code: "sharing.coordinate",
+    subject_type: "queue",
+    subject: "sharing.coordinate",
+    severity: "warning",
+    message: "1 个组配额内等待 8 卡 · 2 个组正在共享 24 卡",
+    sharing: {
+      demand: [
+        { group: "team-1", waiting_gpu: 8, longest_seconds: 2100, reasons: [] },
+      ],
+      excess_groups: ["team-3", "team-2"],
+    },
+  };
+  const data = {
+    ...d,
+    groups: d.groups.map((g, i) => ({ ...g, extra_gpu: i * 8 })),
+    alerts: [event],
+  };
+  const { rerender } = render(<Attention d={data} jump={jump} />);
+  expect(screen.getByText("需要关注")).toHaveTextContent("需要关注 1");
+  const toggle = screen.getByRole("button", { name: /分组协调/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle);
+  expect(screen.getByText("35 分")).toBeVisible();
+  const list = within(
+    screen.getByRole("table", { name: "超额使用" }),
+  ).getAllByRole("button");
+  expect(list.map((b) => b.textContent)).toEqual(["team-3", "team-2"]);
+  fireEvent.click(list[0]);
+  expect(jump).toHaveBeenCalledWith({ view: "members", group: "team-3" });
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("table")).toBeNull();
+  rerender(<Attention d={data} jump={jump} stale />);
+  expect(screen.queryByText("分组协调")).toBeNull();
+  const blocked = {
+    ...event,
+    subject: "sharing.bottleneck",
+    code: "sharing.bottleneck",
+    message: "节点碎片",
+    sharing: { ...event.sharing, excess_groups: [] },
+  };
+  rerender(<Attention d={{ ...data, alerts: [blocked] }} jump={jump} />);
+  fireEvent.click(screen.getByRole("button", { name: /资源瓶颈/ }));
+  expect(screen.getByText("节点碎片")).toBeVisible();
+  expect(screen.queryByText("超额使用")).toBeNull();
+});
