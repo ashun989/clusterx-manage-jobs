@@ -19,6 +19,7 @@ import {
   fmt,
 } from "../types";
 import { FollowActions, useSubscriptions, isFollowed } from "../Subscriptions";
+import { priorities, priorityLabel, waitLabel } from "./Scheduling";
 import { WaitBadge } from "./Pool";
 import { Options } from "./Members";
 export function Stage({ stage }: { stage: Task["stage"] }) {
@@ -35,6 +36,9 @@ export function taskKind(t: Task) {
 }
 export function matches(t: Task, f: Record<string, string>) {
   return (
+    (!f.priority ||
+      (priorities.includes(t.priority ?? "") ? t.priority : "unknown") ===
+        f.priority) &&
     (!f.fleet || t.queue_key === f.fleet) &&
     (!f.kind ||
       f.kind === "following" ||
@@ -43,6 +47,7 @@ export function matches(t: Task, f: Record<string, string>) {
     (!f.group || f.group === t.group) &&
     (!f.stage ||
       f.stage === t.stage ||
+      (f.stage === "blocked" && !!t.policy_wait) ||
       (f.stage === "issues" && t.issues.length > 0) ||
       (f.stage === "limits" && t.limit_violation) ||
       (f.stage === "gpu_queue" &&
@@ -54,6 +59,8 @@ export function matches(t: Task, f: Record<string, string>) {
         t.workload_name,
         t.resource_name,
         taskKind(t),
+        t.priority,
+        priorityLabel(t.priority),
         t.type,
         t.workload_id,
         t.user,
@@ -85,6 +92,12 @@ const cols: ColumnDef<Task>[] = [
         <small>
           {t.user}　/　{t.group}　·　
           {taskKind(t)}
+          {!t.cpu_spot && (
+            <span className="mobile-gpu">
+              {" "}
+              · {t.total_gpu}/{t.requested_gpu ?? "—"} 卡
+            </span>
+          )}
         </small>
       </>
     ),
@@ -95,7 +108,13 @@ const cols: ColumnDef<Task>[] = [
     cell: ({ row }) => (
       <>
         <Stage stage={row.original.stage} />
-        <WaitBadge check={row.original.wait_check} />
+        {row.original.policy_wait ? (
+          <small className="policy-badge" title="根据队列策略推断">
+            {waitLabel(row.original)} · 推断
+          </small>
+        ) : (
+          <WaitBadge check={row.original.wait_check} />
+        )}
       </>
     ),
   },
@@ -176,6 +195,25 @@ const instances: ColumnDef<Task> = {
   accessorKey: "instances",
   cell: ({ row }) => fmt(row.original.instances),
 };
+const priorityColumn: ColumnDef<Task> = {
+  id: "priority",
+  header: "优先级",
+  accessorFn: (t) => {
+    const rank = priorities.indexOf(t.priority ?? "");
+    return rank < 0 ? undefined : rank;
+  },
+  sortDescFirst: true,
+  sortUndefined: "last",
+  cell: ({ row: { original: t } }) => (
+    <span
+      className="priority-level"
+      data-level={t.priority}
+      title={t.priority ?? "未知"}
+    >
+      {priorityLabel(t.priority)}
+    </span>
+  ),
+};
 const controls: ColumnDef<Task> = {
   id: "follow",
   header: () => <span>关注 / 通知</span>,
@@ -199,7 +237,12 @@ function columns(kind: string | undefined, enabled: boolean) {
           : kind === "trainingJob"
             ? [...cols.slice(0, 3), instances, ...cols.slice(3)]
             : cols;
-  return enabled ? [...visible, controls] : visible;
+  return [
+    ...visible.slice(0, 2),
+    priorityColumn,
+    ...visible.slice(2),
+    ...(enabled ? [controls] : []),
+  ];
 }
 export function Tasks({
   d,
@@ -207,16 +250,18 @@ export function Tasks({
   me,
   jump,
   active,
+  stale = false,
 }: {
   d: Dashboard;
   f: Record<string, string>;
   me: string;
   jump: Jump;
   active: boolean;
+  stale?: boolean;
 }) {
   const [sorting, set] = useState<SortingState>([]);
   const own = d.users.find((u) => u.user === me);
-  const { user, group, stage, kind, q, fleet } = f;
+  const { user, group, stage, kind, q, fleet, priority } = f;
   const subs = useSubscriptions();
   const visibleColumns = useMemo(
     () => columns(kind, Boolean(subs?.enabled)),
@@ -234,10 +279,13 @@ export function Tasks({
   ];
   const data = useMemo(
     () =>
-      d.tasks
+      (stale
+        ? d.tasks.map((t) => (t.policy_wait ? { ...t, policy_wait: null } : t))
+        : d.tasks
+      )
         .filter(
           (t) =>
-            matches(t, { user, group, stage, kind, q, fleet }) &&
+            matches(t, { user, group, stage, kind, q, fleet, priority }) &&
             (kind !== "following" || follows(t)),
         )
         .sort(
@@ -245,7 +293,7 @@ export function Tasks({
             (b.waiting_gpu ?? 0) - (a.waiting_gpu ?? 0) ||
             b.total_gpu - a.total_gpu,
         ),
-    [d, user, group, stage, kind, q, fleet, following],
+    [d, user, group, stage, kind, q, fleet, priority, following, stale],
   );
   const table = useReactTable({
     data,
@@ -269,7 +317,7 @@ export function Tasks({
   const items = virtual.getVirtualItems();
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
-  }, [user, group, stage, kind, q, fleet, sorting]);
+  }, [user, group, stage, kind, q, fleet, priority, sorting]);
   const update = (x: Record<string, string>) => jump({ ...f, ...x }, true);
   const limits = items.length
     ? [items[0].index, items.at(-1)!.index + 1]
@@ -320,7 +368,7 @@ export function Tasks({
               disabled={(i === 1 || i === 2) && !own}
               aria-pressed={
                 !![
-                  !user && !group && !stage && !fleet && !q,
+                  !user && !group && !stage && !fleet && !priority && !q,
                   user && me === user,
                   group && own?.group === group,
                   stage === "queue",
@@ -331,6 +379,7 @@ export function Tasks({
                 jump({
                   view: f.view ?? "",
                   kind,
+                  ...(i && priority ? { priority } : {}),
                   ...(params as Record<string, string>),
                 })
               }
@@ -381,6 +430,22 @@ export function Tasks({
           <Options d={d} active={active && !user} />
         </select>
         <select
+          aria-label="按优先级筛选"
+          value={priority ?? ""}
+          onChange={(e) => update({ priority: e.target.value })}
+        >
+          <option value="">全部优先级</option>
+          {priorities
+            .slice()
+            .reverse()
+            .map((value) => (
+              <option key={value} value={value}>
+                {priorityLabel(value)} · {value}
+              </option>
+            ))}
+          <option value="unknown">未知优先级</option>
+        </select>
+        <select
           aria-label="按状态筛选"
           value={stage ?? ""}
           onChange={(e) => update({ stage: e.target.value })}
@@ -392,11 +457,12 @@ export function Tasks({
             </option>
           ))}
           <option value="queue">全部排队</option>
+          <option value="blocked">受排队策略限制</option>
           <option value="gpu_queue">P 队列排队</option>
           <option value="limits">资源或时长超限</option>
           <option value="issues">异常</option>
         </select>
-        {(q || user || group || stage || kind || fleet) && (
+        {(q || user || group || stage || kind || fleet || priority) && (
           <button
             className="plain"
             onClick={() => jump({ view: f.view ?? "" })}
@@ -405,6 +471,9 @@ export function Tasks({
           </button>
         )}
       </div>
+      {stale && stage === "blocked" && (
+        <p className="notice">快照已过期，暂停判断阻塞。</p>
+      )}
       <div className="scroll" ref={scroll}>
         <table>
           <thead>
@@ -462,6 +531,7 @@ export function Tasks({
         </table>
       </div>
       {!rows.length &&
+        !(stale && stage === "blocked") &&
         (kind === "following" && subs?.enabled && !subs.email ? (
           <p className="empty">
             <button onClick={() => subs.open({ view: "login" })}>

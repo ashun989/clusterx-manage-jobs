@@ -252,6 +252,7 @@ export interface components {
         };
         /** Dashboard */
         Dashboard: {
+            scheduling?: components["schemas"]["Scheduling"] | null;
             planning?: components["schemas"]["Inventory"] | null;
             /**
              * Training Tiers
@@ -361,6 +362,7 @@ export interface components {
             limit_violation: boolean;
             /** Resource Violation */
             resource_violation: boolean;
+            policy_wait?: components["schemas"]["PolicyWait"] | null;
             wait_check?: components["schemas"]["WaitCheck"] | null;
             /** Placements */
             placements: components["schemas"]["Placement"][];
@@ -506,6 +508,26 @@ export interface components {
             util: number | null;
             /** Power */
             power: number | null;
+        };
+        /** PolicyWait */
+        PolicyWait: {
+            /**
+             * Source
+             * @constant
+             */
+            source: "inferred";
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "higher_priority" | "fifo";
+            /** Blocker Id */
+            blocker_id: string | null;
+            /**
+             * Strategy
+             * @enum {string}
+             */
+            strategy: "BALANCED" | "STRONG_PRIORITY";
         };
         /** Pool */
         Pool: {
@@ -664,6 +686,22 @@ export interface components {
             /** Partial Samples */
             partial_samples: number;
         };
+        /** Scheduling */
+        Scheduling: {
+            /** Strategy */
+            strategy: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "unknown_strategy" | "incomplete" | "unknown_priority";
+            /** Blocker Ids */
+            blocker_ids: string[];
+            /** Blocked Tasks */
+            blocked_tasks: number;
+            /** Blocked Gpu */
+            blocked_gpu: number;
+        };
         /** SharingEvent */
         SharingEvent: {
             /** Demand */
@@ -759,6 +797,7 @@ export interface components {
             limit_violation: boolean;
             /** Resource Violation */
             resource_violation: boolean;
+            policy_wait?: components["schemas"]["PolicyWait"] | null;
             wait_check?: components["schemas"]["WaitCheck"] | null;
         };
         /** Tier */

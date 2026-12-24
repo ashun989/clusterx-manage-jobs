@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from .queues import breakdown, queue_views, spot_wait
 from .capacity import queue_headroom, wait_check
+from .scheduling import diagnose
 from .rules import (
     _alert,
     _finding,
@@ -313,7 +314,11 @@ def evaluate(raw, policy):
             complete=complete,
             plans=snap["planning"]["tiers"] if row["type"] == "trainingJob" else (),
         )
-    _sharing_events(snap, eligible, threshold.min_jobs)
+    diagnose(snap)
+    # Returning quota alone cannot let a lower tier bypass the queue policy.
+    _sharing_events(
+        snap, [t for t in eligible if not t.get("policy_wait")], threshold.min_jobs
+    )
     snap["telemetry_status"] = (
         "unavailable"
         if not snap["telemetry_available"]

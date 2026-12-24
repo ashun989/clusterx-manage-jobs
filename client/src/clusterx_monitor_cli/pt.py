@@ -34,7 +34,12 @@ def prepare(board):
         stale = age < -60 or age > 2 * float(board["interval_s"])
     except (ValueError, TypeError, KeyError, AttributeError):
         age, stale = None, True
-    board.setdefault("freshness", dict(age_seconds=age, stale=stale))
+    freshness = board.get("freshness") or {}
+    board["freshness"] = {
+        **freshness,
+        "age_seconds": age,
+        "stale": stale or bool(freshness.get("stale")),
+    }
     return board
 
 
@@ -70,6 +75,7 @@ def overview(board):
     return {
         **metadata(board),
         "queues": board["queues"],
+        "scheduling": board.get("scheduling"),
         "capacity": board["capacity"],
         "group_targets": {
             "sum_gpu": assigned,
@@ -134,20 +140,33 @@ def diagnosis(board, task):
     queue = board["queues"][task["queue_key"]]
     check = task.get("wait_check") or {}
     state = "unknown"
+    policy = None
     if not board["freshness"]["stale"] and queue["complete"]:
         state = (
             check.get("state", "unknown") if task["stage"] in PENDING else "inactive"
         )
+        if task["stage"] in PENDING and task["queue_key"] == "elastic":
+            policy = task.get("policy_wait")
+    reason = REASONS.get(state, REASONS["unknown"])
+    if policy:
+        label = "同级先到先得" if policy["reason"] == "fifo" else "高优先级阻塞"
+        reason = f"{label}（策略推断）"
+        if state not in {"unknown", "no_shortfall"}:
+            reason += " · " + REASONS[state]
     return {
         **metadata(board),
         "task": task,
+        "policy_wait": policy,
+        "scheduling": board.get("scheduling")
+        if task["queue_key"] == "elastic"
+        else None,
         "queue": queue,
         "pool": board["capacity"].get("pool")
         if task["queue_key"] == "elastic"
         else None,
         "group": group_for(board, task["group"]),
         "state": state,
-        "reason": REASONS.get(state, REASONS["unknown"]),
+        "reason": reason,
         "comparisons": check.get("comparisons", [])
         if state not in {"unknown", "inactive"}
         else [],

@@ -5,6 +5,7 @@ import { Sun, Moon, RotateCw, Bell, Settings, Activity } from "lucide-react";
 import { SubscriptionsProvider, useSubscriptions } from "./Subscriptions";
 import { useMonitorData } from "./useMonitorData";
 import { Account, Members } from "./features/Members";
+import { Scheduling } from "./features/Scheduling";
 import { Metrics, Overview } from "./features/Overview";
 import { Tasks } from "./features/Tasks";
 import { type Jump, warning, demo } from "./types";
@@ -195,12 +196,20 @@ function Board() {
               <>
                 <Supply d={d} jump={jump} stale={q.stale} />
                 <Metrics d={d} jump={jump} />
+                <Scheduling d={d} jump={jump} stale={q.stale} />
                 <Account d={d} {...props} choose={choose} />
                 <Overview d={d} jump={jump} dark={dark} stale={q.stale} />
               </>
             )}
             {page === "tasks" && (
-              <Tasks d={d} f={f} me={me} jump={jump} active={active} />
+              <Tasks
+                stale={q.stale}
+                d={d}
+                f={f}
+                me={me}
+                jump={jump}
+                active={active}
+              />
             )}
             {page === "members" && (
               <Members d={d} {...props} group={f.group ?? ""} />
@@ -226,6 +235,9 @@ function Board() {
                 <Drawer
                   key={f.task}
                   uid={f.task}
+                  d={d}
+                  stale={q.stale}
+                  jump={(params) => jump({ ...f, ...params })}
                   sid={d.snapshot_id}
                   close={() => jump({ ...f, task: "" }, true)}
                 />

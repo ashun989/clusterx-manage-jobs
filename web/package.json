@@ -1,7 +1,7 @@
 {
   "name": "clusterx-monitor-web",
   "private": true,
-  "version": "6.1.0",
+  "version": "6.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -18,7 +18,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "typescript": "7.0.2",
-    "vite": "8.2.4"
+    "vite": "8.4.6"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "7.0.1",

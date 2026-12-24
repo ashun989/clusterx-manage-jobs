@@ -13,6 +13,7 @@ from .usage import Report, Scope, report
 from .queues import Queues, Breakdown
 from .capacity import Pool, WaitCheck
 from . import planner
+from .scheduling import PolicyWait, Scheduling
 
 
 class Meter(BaseModel):
@@ -109,6 +110,7 @@ class Task(BaseModel):
     issues: list[str]
     limit_violation: bool
     resource_violation: bool
+    policy_wait: PolicyWait | None = None
     wait_check: WaitCheck | None = None
 
 
@@ -155,6 +157,7 @@ class TrainingTier(BaseModel):
 
 
 class Dashboard(BaseModel):
+    scheduling: Scheduling | None = None
     planning: planner.Inventory | None = None
     training_tiers: list[TrainingTier] = []
     queues: Queues

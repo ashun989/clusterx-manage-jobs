@@ -12,6 +12,7 @@ from . import clusterx as sdk
 from .gateway import ClusterxGateway, GatewayTimeouts
 from .capacity import cluster_inventory, outstanding
 from .queues import read_spot
+from .scheduling import dequeue_strategy
 from .workspace import cpu_spot, lws_shapes
 
 
@@ -501,6 +502,7 @@ class ElasticCollector:
         return dict(
             schema_version=3,
             queue_mode="elastic",
+            dequeue_strategy=dequeue_strategy(props),
             cluster=self.cluster_name,
             queue=self.queue,
             snapshot_id=uuid4().hex,

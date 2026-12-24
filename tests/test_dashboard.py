@@ -38,6 +38,19 @@ class DashboardTests(unittest.TestCase):
             r["workloads"] = []
         self.store.publish(evaluate(r, POLICY))
 
+    def test_priority_diagnosis_is_pinned(self):
+        from test_scheduling import sample
+        r = sample()
+        r.pop("shared_pool")
+        r.update(snapshot_id="p", queue="q", interval_s=60)
+        self.store.publish(evaluate(r, POLICY))
+        data = self.api.get("/api/v1/dashboard").json()
+        self.assertEqual(data["scheduling"]["blocked_tasks"], 16)
+        self.publish()
+        detail = self.api.get("/api/v1/task/1?snapshot_id=p").json()
+        self.assertEqual(detail["policy_wait"], data["tasks"][1]["policy_wait"])
+        self.assertEqual(detail["policy_wait"]["blocker_id"], "0")
+
     def test_board_and_pinned_detail(self):
         self.assertEqual(self.api.get("/api/v1/dashboard").status_code, 503)
         self.publish()

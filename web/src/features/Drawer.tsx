@@ -6,6 +6,8 @@ import { api, errorMessage } from "../api";
 import { FollowActions, useSubscriptions } from "../Subscriptions";
 import {
   type Detail,
+  type Dashboard,
+  type Jump,
   type Task,
   stages,
   fmt,
@@ -13,6 +15,7 @@ import {
   when,
   duration,
 } from "../types";
+import { Scheduling, priorityLabel } from "./Scheduling";
 import { WaitPanel } from "./Pool";
 import { Stage, taskKind } from "./Tasks";
 
@@ -128,10 +131,16 @@ function Logs({ t, sid }: { t: Detail; sid: string }) {
 }
 export function Drawer({
   uid,
+  d,
+  stale,
+  jump,
   sid,
   close,
 }: {
   uid: string;
+  d: Dashboard;
+  stale: boolean;
+  jump: Jump;
   sid: string;
   close: () => void;
 }) {
@@ -150,7 +159,6 @@ export function Drawer({
         { signal },
       ),
     retry: false,
-    placeholderData: (prev) => prev,
   });
   const t = query.data;
   return (
@@ -219,7 +227,13 @@ export function Drawer({
                 {t.type === "air" && (
                   <p>推理部署按服务规格和副本数估算，实际分配以平台为准。</p>
                 )}
-                <WaitPanel check={t.wait_check} />
+                {t.queue_key === "elastic" && t.wait_check && (
+                  <Scheduling d={d} task={t} jump={jump} stale={stale} />
+                )}
+                <WaitPanel
+                  check={t.wait_check}
+                  policyWait={!!t.policy_wait && !stale}
+                />
                 {t.type === "trainingJob" &&
                   t.wait_check?.comparisons.map((row) =>
                     (row.resource === "matching_nodes" ||
@@ -252,7 +266,9 @@ export function Drawer({
                             " 卡",
                           待分配: fmt(t.waiting_gpu, " 卡"),
                         }),
-                    优先级: t.priority,
+                    优先级: t.priority
+                      ? priorityLabel(t.priority) + " · " + t.priority
+                      : "未知",
                     创建时间: t.create_time && when(t.create_time),
                     启动时间: t.start_time && when(t.start_time),
                     运行时长:

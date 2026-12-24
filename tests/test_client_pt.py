@@ -161,6 +161,21 @@ class ClientTest(TestCase):
         self.assertEqual(len(self.run_cli("alerts", "--mine")), 2)
         self.assertEqual(len(self.run_cli("alerts", "--mine", who="idle")), 1)
 
+    def test_schedule_inference_preserves_resource_evidence(self):
+        self.board["tasks"][0]["policy_wait"] = dict(
+            reason="higher_priority",
+            blocker_id="head",
+            strategy="BALANCED",
+            source="inferred",
+        )
+        self.board["scheduling"] = dict(strategy="BALANCED")
+        result = self.run_cli("diagnose", "one")
+        self.assertEqual(result["policy_wait"]["blocker_id"], "head")
+        self.assertEqual(result["state"], "fragmented")
+        self.assertIn("高优先级阻塞", self.run_cli("pending")[0]["reason"])
+        self.board["generated_at"] = "2020-01-01T00:00:00Z"
+        self.assertIsNone(self.run_cli("diagnose", "one")["policy_wait"])
+
     def test_diagnose_and_stale(self):
         self.assertEqual(self.run_cli("diagnose", "one")["state"], "fragmented")
         self.assertEqual(len(self.run_cli("pending")), 1)

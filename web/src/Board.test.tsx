@@ -16,6 +16,7 @@ import { type Dashboard, type Report } from "./types";
 import { useState } from "react";
 import { version } from "../package.json";
 import { Metrics } from "./features/Overview";
+import { Scheduling } from "./features/Scheduling";
 import { Supply } from "./features/Supply";
 import { WaitPanel } from "./features/Pool";
 import { Attention } from "./features/Attention";
@@ -388,4 +389,76 @@ it("counts a queue event once, expands both sides, and hides stale events", () =
   fireEvent.click(screen.getByRole("button", { name: /资源瓶颈/ }));
   expect(screen.getByText("节点碎片")).toBeVisible();
   expect(screen.queryByText("超额使用")).toBeNull();
+});
+
+it("sorts priorities by rank and combines filters", () => {
+  const tasks = ["HIGH", "NORMAL", "HIGHEST", null].map((priority, i) => ({
+    ...d.tasks[15 + i],
+    priority,
+  }));
+  const { container } = render(<Wrapper source={{ ...d, tasks }} />);
+  const levels = () =>
+    Array.from(
+      container.querySelectorAll(".priority-level"),
+      (e) => e.textContent,
+    );
+  const sort = screen.getByRole("button", { name: "优先级" });
+  fireEvent.click(sort);
+  expect(levels()).toEqual(["最高", "高", "普通", "未知"]);
+  fireEvent.click(sort);
+  expect(levels()).toEqual(["普通", "高", "最高", "未知"]);
+  fireEvent.change(screen.getByLabelText("按优先级筛选"), {
+    target: { value: "HIGH" },
+  });
+  fireEvent.change(screen.getByLabelText("按状态筛选"), {
+    target: { value: "queue" },
+  });
+  expect(levels()).toEqual(["高"]);
+  fireEvent.click(screen.getByText("清除筛选"));
+  expect(levels()).toHaveLength(4);
+});
+
+it("explains a policy wait with a linked leader and suppresses stale inferences", () => {
+  const jump = vi.fn();
+  const leader = { ...d.tasks[15], priority: "HIGHEST" };
+  const task = {
+    ...d.tasks[16],
+    priority: "NORMAL",
+    policy_wait: {
+      strategy: "BALANCED",
+      reason: "higher_priority",
+      blocker_id: leader.workload_id,
+      source: "inferred",
+    } as const,
+  };
+  const board: Dashboard = {
+    ...d,
+    tasks: [leader, task],
+    scheduling: {
+      strategy: "BALANCED",
+      status: "available",
+      blocker_ids: [leader.workload_id],
+      blocked_tasks: 1,
+      blocked_gpu: 8,
+    },
+  };
+  const { rerender } = render(
+    <Scheduling d={board} stale={false} jump={jump} />,
+  );
+  expect(screen.getByText(/均衡策略/)).toBeVisible();
+  expect(screen.getByText(/共享池差 2 卡/)).toBeVisible();
+  fireEvent.click(screen.getByText(/查看受影响的 1 项任务/));
+  expect(jump).toHaveBeenCalledWith({
+    view: "tasks",
+    stage: "blocked",
+    fleet: "elastic",
+  });
+  expect(matches(task, { stage: "blocked" })).toBe(true);
+  expect(matches(leader, { stage: "blocked" })).toBe(false);
+  rerender(<Scheduling d={board} stale={false} task={task} jump={jump} />);
+  fireEvent.click(screen.getByText(leader.workload_name));
+  expect(jump).toHaveBeenCalledWith({ task: leader.workload_id });
+  rerender(<Scheduling d={board} stale jump={jump} />);
+  expect(screen.queryByText(leader.workload_name)).toBeNull();
+  expect(screen.getByText(/快照已过期/)).toBeVisible();
 });

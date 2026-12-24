@@ -111,7 +111,13 @@ export function WaitBadge({ check }: { check: Task["wait_check"] }) {
     </small>
   );
 }
-export function WaitPanel({ check }: { check: Task["wait_check"] }) {
+export function WaitPanel({
+  check,
+  policyWait,
+}: {
+  check: Task["wait_check"];
+  policyWait?: boolean;
+}) {
   if (!check) return null;
   return (
     <section className="wait-panel" aria-label="排队提示">
@@ -157,7 +163,9 @@ export function WaitPanel({ check }: { check: Task["wait_check"] }) {
                   ? "共享池未分配卡数够，但全卡空闲的节点数少于任务还需的整机数。"
                   : "共享池未分配卡数够，但满足单节点卡数的物理机不足，资源存在碎片。"
                 : check.state === "no_shortfall"
-                  ? "已知资源总量足够，仍可能受节点分布、优先级或调度策略影响。"
+                  ? policyWait
+                    ? "单独核对本任务未见资源缺口，排队顺序仍受上方策略限制。"
+                    : "单独核对本任务未见资源缺口，仍可能受节点分布或其他调度条件影响。"
                   : "已扣除分配给该任务的资源。缺口按当前快照逐项比较，不能据此认定外组超额。"}
       </p>
       <small>仅供排查，具体原因以平台调度事件为准。</small>

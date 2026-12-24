@@ -369,6 +369,7 @@ class ElasticTests(unittest.TestCase):
         c.client._make_management_request.return_value = dict(
             properties=dict(
                 type="ELASTIC",
+                advanced_settings={"dequeue_strategy": "BALANCED"},
                 machine_type_allocation=[
                     dict(
                         cluster_capacity=dict(
@@ -434,6 +435,7 @@ class ElasticTests(unittest.TestCase):
             patch.object(collector.gateway, "query_workload_history", return_value={}),
         ):
             s = evaluate(collector.collect(), POLICY)
+        self.assertEqual(s["scheduling"]["strategy"], "BALANCED")
         c.client.list_queue_nodes.assert_not_called()
         self.assertEqual(s["capacity"]["attributed_gpu"], 17)
         # A queue allocation budget is not an inventory of physical cards.
